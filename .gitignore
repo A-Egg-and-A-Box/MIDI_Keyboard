@@ -1,0 +1,45 @@
+# ============================================================
+#  MIDI_Keyboard —— 版本库忽略规则
+#  原则：只提交"人写的东西"，不提交"机器生成的东西"
+# ============================================================
+
+# ---------- 构建产物（STM32CubeIDE / GCC）----------
+Debug/
+Release/
+cmake-build-*/
+*.o
+*.d
+*.su
+*.elf
+*.hex
+*.bin
+*.map
+*.siz
+*.list
+*.cyclo
+
+# ---------- IDE / 工程元数据 ----------
+# 注意：.cproject / .project / .ioc 必须提交，它们是工程定义本身
+.idea/
+.settings/
+.workbuddy/
+.metadata/
+*.launch
+
+# ---------- 备份 / 临时文件 ----------
+*.bak
+*.bak-*
+*.orig
+_RECORD_mojibake_backup.c
+*~
+*.tmp
+*.log
+
+# ---------- 第三方版权资料（不随仓库分发）----------
+# VS1053 数据手册请自行从 VLSI 官网下载
+VS1053_cn.pdf
+
+# ---------- 系统垃圾 ----------
+Thumbs.db
+desktop.ini
+.DS_Store

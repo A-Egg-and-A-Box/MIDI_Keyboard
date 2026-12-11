@@ -1,0 +1,13 @@
+# 默认交给 Git 自动判断文本/二进制
+* text=auto
+
+# 明确声明二进制，避免被当成文本做行尾转换
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.pdf   binary
+*.zip   binary
+*.epro2 binary
+*.hex   binary
+*.bin   binary
+*.elf   binary

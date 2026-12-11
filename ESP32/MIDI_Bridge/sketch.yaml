@@ -1,0 +1,12 @@
+# Arduino 工程配置 —— 打开这个工程时，Arduino IDE 会自动套用下面的参数
+# （IDE 2.2 以上支持 sketch.yaml，对应菜单 Tools → Board / Flash Size / PSRAM …）
+#
+# 这一串冒号后面的东西就是 FQBN，等价于在 Tools 菜单里点：
+#   Board            = ESP32S3 Dev Module
+#   Flash Size       = 16MB (128Mb)
+#   PSRAM            = OPI PSRAM
+#   USB CDC On Boot  = Enabled
+#   Partition Scheme = 16M Flash (3MB APP/9.9MB FATFS)
+#   USB Mode         = Hardware CDC and JTAG
+
+default_fqbn: esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc

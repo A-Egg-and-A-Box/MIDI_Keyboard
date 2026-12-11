@@ -1,0 +1,321 @@
+#include "MIDI.h"
+#include "RECORD.h"
+#include "MODE.h"
+
+
+MIDI_Parameters* MIDI_Param;                          //MIDI通道参数句柄
+
+//自然大调的音程结构:全全半全全全半，15 键覆盖两个八度多一个音
+const char Major_scale[15] = {
+		0, 2, 4, 5, 7, 9, 11,
+        12,14,16,17,19,21,23,
+        24
+};
+
+uint8_t active_page = 1;   //当前显示哪个旋钮的参数页(旋钮回调写,UI层MENU.c只读)
+
+//默认使用VS1053的MIDI合成器的的通道0
+MIDI_Parameters Channel0_MIDI_param = {
+		.Channel = 0,
+		.Instrument_Index = 0,
+		.Octave_Index = 5,
+		.Major_Index = 0,
+		.DamperPedal_state = Closed,
+		.Modulation = 0,
+		.Reverb = 0,
+		.Chorus = 0,
+		.Expression = 120,
+};
+
+BtnState keyboard[3][5] = {
+      {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
+      {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
+      {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed}
+};
+
+Knob1_SettingState  Knob1_settingstate = Instrument_setting;                //初始化编码器1设置状态为乐器设置.
+Knob2_SettingState  Knob2_settingstate = DamperPedal_setting;                //初始化编码器2设置状态为延音踏板设置.
+
+
+//////////////////////////////////////////////////////////编码器处理函数部分////////////////////////////////////////////////////////////////////////////////
+//编码器E1顺时针旋转的处理函数
+void onKnob1Forward(){
+	active_page = 1;
+	if (Knob1_settingstate == Instrument_setting)
+	{
+		MIDI_Param->Instrument_Index++;
+		if (MIDI_Param->Instrument_Index > 127){
+			MIDI_Param->Instrument_Index = 0;
+		}
+		VS1053_MIDI_SetInstrument(&hvs1053, MIDI_Param->Channel, MIDI_Param->Instrument_Index);
+	}
+	else if (Knob1_settingstate == Octave_setting)
+	{
+		MIDI_Param->Octave_Index++;
+		if (MIDI_Param->Octave_Index > 7){
+			MIDI_Param->Octave_Index = 1;
+		}
+	}
+	else if (Knob1_settingstate == Major_setting)
+	{
+		MIDI_Param->Major_Index++;
+		if (MIDI_Param->Major_Index > 11){
+			MIDI_Param->Major_Index = 0;
+		}
+	}
+	else if (Knob1_settingstate == replay_paused)
+	{
+		//顺时针旋转只能开始回放或录制进度
+		HAL_TIM_Base_Start_IT(&htim1);
+	}
+	else if (Knob1_settingstate == restart_replay)
+	{
+		//顺时针旋转什么事都不发生
+		;
+	}
+}
+
+//编码器E2顺时针旋转的处理函数
+void onKnob2Forward(){
+	active_page = 2;
+	if (Knob2_settingstate == DamperPedal_setting)
+	{
+		MIDI_Param->DamperPedal_state = (MIDI_Param->DamperPedal_state == Open) ? Closed : Open;
+		VS1053_MIDI_SetDamperPedal(&hvs1053, MIDI_Param->Channel, MIDI_Param->DamperPedal_state);
+	}
+	else if (Knob2_settingstate == Expression_setting)
+	{
+		MIDI_Param->Expression += 6;
+		if (MIDI_Param->Expression > 127){
+			MIDI_Param->Expression = 0;
+		}
+		VS1053_MIDI_SetExpression(&hvs1053, MIDI_Param->Channel, MIDI_Param->Expression);
+	}
+	else if (Knob2_settingstate == Reverb_setting)
+	{
+		MIDI_Param->Reverb += 6;
+		if (MIDI_Param->Reverb > 127){
+			MIDI_Param->Reverb = 0;
+		}
+		VS1053_MIDI_SetReverb(&hvs1053, MIDI_Param->Channel, MIDI_Param->Reverb);
+	}
+	else if (Knob2_settingstate == Chorus_setting)
+	{
+		MIDI_Param->Chorus += 6;
+		if (MIDI_Param->Chorus > 127){
+			MIDI_Param->Chorus = 0;
+		}
+		VS1053_MIDI_SetChorus(&hvs1053, MIDI_Param->Channel, MIDI_Param->Chorus);
+	}
+	else if (Knob2_settingstate == Modulation_setting)
+	{
+		MIDI_Param->Modulation += 6;
+		if (MIDI_Param->Modulation > 127){
+			MIDI_Param->Modulation = 0;
+		}
+		VS1053_MIDI_SetModulation(&hvs1053, MIDI_Param->Channel, MIDI_Param->Modulation);
+	}
+}
+
+//编码器E1逆时针旋转的处理函数
+void onKnob1Backward(){
+	active_page = 1;
+	if (Knob1_settingstate == Instrument_setting)
+	{
+		MIDI_Param->Instrument_Index--;
+		if (MIDI_Param->Instrument_Index < 0){
+			MIDI_Param->Instrument_Index = 127;
+		}
+		VS1053_MIDI_SetInstrument(&hvs1053, MIDI_Param->Channel, MIDI_Param->Instrument_Index);
+	}
+	else if (Knob1_settingstate == Octave_setting)
+	{
+		MIDI_Param->Octave_Index--;
+		if (MIDI_Param->Octave_Index < 1){
+			MIDI_Param->Octave_Index = 7;
+		}
+	}
+	else if (Knob1_settingstate == Major_setting)
+	{
+		MIDI_Param->Major_Index--;
+		if (MIDI_Param->Major_Index < 0){
+			MIDI_Param->Major_Index = 11;
+		}
+	}
+	else if (Knob1_settingstate == replay_paused)
+	{
+		//逆时针旋转只能暂停回放或录制进度
+		HAL_TIM_Base_Stop_IT(&htim1);
+	}
+	else if (Knob1_settingstate == restart_replay)
+	{
+		//逆时针旋转重置回放或录制进度
+		Replay_Init();
+	}
+}
+
+//编码器E2逆时针旋转的处理函数
+void onKnob2Backward(){
+	active_page = 2;
+	if (Knob2_settingstate == DamperPedal_setting)
+	{
+		MIDI_Param->DamperPedal_state = (MIDI_Param->DamperPedal_state == Open) ? Closed : Open;
+		VS1053_MIDI_SetDamperPedal(&hvs1053, MIDI_Param->Channel, MIDI_Param->DamperPedal_state);
+	}
+	else if (Knob2_settingstate == Expression_setting)
+	{
+		MIDI_Param->Expression -= 6;
+		if (MIDI_Param->Expression < 0){
+			MIDI_Param->Expression = 127;
+		}
+		VS1053_MIDI_SetExpression(&hvs1053, MIDI_Param->Channel, MIDI_Param->Expression);
+	}
+	else if (Knob2_settingstate == Reverb_setting)
+	{
+		MIDI_Param->Reverb -= 6;
+		if (MIDI_Param->Reverb < 0){
+			MIDI_Param->Reverb = 127;
+		}
+		VS1053_MIDI_SetReverb(&hvs1053, MIDI_Param->Channel, MIDI_Param->Reverb);
+	}
+	else if (Knob2_settingstate == Chorus_setting)
+	{
+		MIDI_Param->Chorus -= 6;
+		if (MIDI_Param->Chorus < 0){
+			MIDI_Param->Chorus = 127;
+		}
+		VS1053_MIDI_SetChorus(&hvs1053, MIDI_Param->Channel, MIDI_Param->Chorus);
+	}
+	else if (Knob2_settingstate == Modulation_setting)
+	{
+		MIDI_Param->Modulation -= 6;
+		if (MIDI_Param->Modulation < 0){
+			MIDI_Param->Modulation = 127;
+		}
+		VS1053_MIDI_SetModulation(&hvs1053, MIDI_Param->Channel, MIDI_Param->Modulation);
+	}
+}
+
+//编码器1按钮被按下时调用的函数
+void onKnob1Pressed(void){
+	//从一个编码器切到另一个编码器时，第一次按只完成切换、不动 settingstate，第二次按才切档位
+	if (active_page == 2){
+		 active_page = 1;
+		 return;
+	}
+    Knob1_settingstate++;
+    if (CurrMode == MODE_RECORD_ONLY || CurrMode == MODE_RECORD_REPLAY || CurrMode == MODE_PLAY_REPLAY)
+    {
+        if (Knob1_settingstate > 4){
+        	Knob1_settingstate = 0;
+        }
+    }
+    else if (Knob1_settingstate > 2)
+    {
+        Knob1_settingstate = 0;
+    }
+}
+
+//编码器2按钮被按下时调用的函数
+void onKnob2Pressed(void){
+	if (active_page == 1){
+		 active_page = 2;
+		 return;
+	}
+    Knob2_settingstate++;
+    if (Knob2_settingstate > 4) {
+    	Knob2_settingstate = 0;
+    }
+}
+
+//////////////////////////////////////////////////////////编码器处理函数部分////////////////////////////////////////////////////////////////////////////////
+
+//各种参数初始设置
+void MIDI_Set_all(MIDI_Parameters* midi_param){
+	  VS1053_MIDI_SetVolume(&hvs1053, midi_param->Channel, 125);                                         //设置总音量
+	  VS1053_MIDI_SetInstrument(&hvs1053, midi_param->Channel, midi_param->Instrument_Index);             //初始化乐器
+	  VS1053_MIDI_SetDamperPedal(&hvs1053, midi_param->Channel, midi_param->DamperPedal_state);           //开启延音踏板
+	  VS1053_MIDI_SetModulation(&hvs1053, midi_param->Channel, midi_param->Modulation);                   //设置调制轮
+	  VS1053_MIDI_SetReverb(&hvs1053, midi_param->Channel, midi_param->Reverb);                           //设置混响
+	  VS1053_MIDI_SetChorus(&hvs1053, midi_param->Channel, midi_param->Chorus);                           //设置合唱
+	  VS1053_MIDI_SetExpression(&hvs1053, midi_param->Channel, midi_param->Expression);                   //设置表情（音量）
+}
+
+//整机 App 层初始化(OLED/编码器/VS1053/回调绑定)
+void APP_Init(){
+	  /* SSD1306 上电后 VDD 稳定到能接受指令需要约 100ms（数据手册要求 100ms 上电延时）。
+	     原来只给 30ms，属于"卡在边缘"，电源上升速度不同就会时好时坏：
+	     上电快的时候能亮，上电慢的时候前几条命令被吞掉，屏就黑着。
+	     这里放宽到 200ms，代价只是开机慢一瞬。 */
+	  delay_ms(200);
+	  OLED_Init();                                                                 //初始化OLED
+
+	  OLED_NewFrame();
+	  OLED_PrintASCIIString(0, 0, "OLED_INIT OK", &afont12x6, OLED_COLOR_NORMAL);
+	  VS1053_Config();
+	  OLED_PrintASCIIString(0, 20, "VS1053_Config OK", &afont12x6, OLED_COLOR_NORMAL);
+	  OLED_ShowFrame();
+	  delay_ms(100);
+
+	  Knob_Init();                                                                 //初始化编码器
+	  VS1053_MIDI_Init(&hvs1053);                                                  //开启VS1053的midi功能
+
+	  //设置编码器的顺时针、逆时针和按钮三种事件回调
+	  Knob_BindRotate(&knob1, onKnob1Forward, onKnob1Backward);
+	  Knob_BindRotate(&knob2, onKnob2Forward, onKnob2Backward);
+	  Knob_BindPressed(&knob1, onKnob1Pressed);
+	  Knob_BindPressed(&knob2, onKnob2Pressed);
+}
+
+//测试键盘按键检测是否正确：按键按下时显示1，松开时显示0.(调试用，未在主流程调用)
+//void keyboard_test(){
+//	char str[50];
+//	OLED_NewFrame();
+//	sprintf (str,"%d  %d  %d  %d  %d",keyboard[0][0],keyboard[0][1],keyboard[0][2],keyboard[0][3],keyboard[0][4]);
+//	OLED_PrintASCIIString(0, 0, str, &afont8x6, OLED_COLOR_NORMAL);
+//	sprintf (str,"%d  %d  %d  %d  %d",keyboard[1][0],keyboard[1][1],keyboard[1][2],keyboard[1][3],keyboard[1][4]);
+//	OLED_PrintASCIIString(0, 20, str, &afont8x6, OLED_COLOR_NORMAL);
+//	sprintf (str,"%d  %d  %d  %d  %d",keyboard[2][0],keyboard[2][1],keyboard[2][2],keyboard[2][3],keyboard[2][4]);
+//	OLED_PrintASCIIString(0, 40, str, &afont8x6, OLED_COLOR_NORMAL);
+//	OLED_ShowFrame();
+//}
+
+//记录上一次键盘按钮信息，防止一直按下一个按键时会重复输出音符
+BtnState lastkeyboard[3][5] = {
+    {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
+    {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
+    {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed}
+};
+
+//MIDI弹奏函数:按下发NoteOn、松开发NoteOff
+void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState keyboard[3][5]){
+	int i,j,note;
+	for (i = 0; i < 3; i++)
+	{
+		for (j = 0; j < 5; j++)
+		{
+			if (keyboard[i][j] == Pressed && lastkeyboard[i][j] != Pressed)
+			{
+				note = (12 * param->Octave_Index + param->Major_Index) + Major_scale[(i * 5) + j];   //计算音符值
+				VS1053_MIDI_NoteOn(hvs, 0 , note, 100);
+			}
+			else if (keyboard[i][j] == Unpressed && lastkeyboard[i][j] == Pressed)
+			{
+				note = (12 * param->Octave_Index + param->Major_Index) + Major_scale[(i * 5) + j];
+				VS1053_MIDI_NoteOff(hvs, 0, note, 0);
+			}
+			lastkeyboard[i][j] = keyboard[i][j];
+		}
+	}
+}
+
+//弹奏主任务(纯业务,不含屏幕绘制;参数页由 MODE 的 Loop 调 OLED_Param_Update 绘制)
+void MIDI_Play(){
+	Knob_Btn();                                                      //检测两个编码器按钮是否按下并进行处理
+
+	Knob_Loop(&knob1);                                               //检测编码器是否有旋转并进行处理
+	Knob_Loop(&knob2);
+
+	keyboard3_5_Scan(keyboard);                                      //键盘扫描
+	Play_ScanKeys(&hvs1053, MIDI_Param, keyboard);                   //MIDI弹奏
+}

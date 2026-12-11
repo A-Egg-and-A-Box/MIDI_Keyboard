@@ -1,0 +1,147 @@
+#include "vs1053_midi.h"
+#include "spi.h"
+
+//////////////////////////////////////////////////////////VLSI 官方提供的VS1053实时MIDI补丁/////////////////////////////////////////////////////////////////////
+
+static const unsigned short plugin[28] = { /* Compressed plugin */
+  0x0007, 0x0001, 0x8050, 0x0006, 0x0014, 0x0030, 0x0715, 0xb080, /*    0 */
+  0x3400, 0x0007, 0x9255, 0x3d00, 0x0024, 0x0030, 0x0295, 0x6890, /*    8 */
+  0x3400, 0x0030, 0x0495, 0x3d00, 0x0024, 0x2908, 0x4d40, 0x0030, /*   10 */
+  0x0200, 0x000a, 0x0001, 0x0050,
+};
+
+static void LoadUserCode(VS1053_HandleTypeDef *hvs) {
+  int i = 0;
+
+  while (i<sizeof(plugin)/sizeof(plugin[0])) {
+    unsigned short addr, n, val;
+    addr = plugin[i++];
+    n = plugin[i++];
+    if (n & 0x8000U) { /* RLE run, replicate n samples */
+      n &= 0x7FFF;
+      val = plugin[i++];
+      while (n--) {
+        VS1053_WriteRegister(hvs, addr, val);
+      }
+    } else {           /* Copy run, copy n samples */
+      while (n--) {
+        val = plugin[i++];
+        VS1053_WriteRegister(hvs, addr, val);
+      }
+    }
+  }
+}
+//////////////////////////////////////////////////////////vs1053的实时midi补丁////////////////////////////////////////////////////////////////////////////////
+
+
+//VS1053的MIDI功能开启
+void VS1053_MIDI_Init(VS1053_HandleTypeDef *hvs){
+	VS1053_Init(hvs);
+    SPI2_setspeed(SPI_BAUDRATEPRESCALER_32);          //频率为：36MHZ/32
+	LoadUserCode(hvs);
+}
+
+//VS1053的数据手册要求发送MIDI数据字节前需要发送0x00
+static void VS1053_MIDI_SendByte(uint8_t data){
+	spi2_readwrite(0x00);
+	spi2_readwrite(data);
+}
+
+//发送midi数据
+static void VS1053_MIDI_WriteData(VS1053_HandleTypeDef *hvs, uint8_t cmd, uint8_t high, uint8_t low){
+	VS1053_WaitForDREQ(hvs);
+
+	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_RESET);
+	VS1053_MIDI_SendByte(cmd);
+	//0x80–0xB0、0xE0 是三字节消息；0xC0/0xD0（音色切换等）是两字节
+	if ((cmd & 0xF0) <= 0xB0 || (cmd & 0xF0) >= 0xE0){
+		VS1053_MIDI_SendByte(high);
+		VS1053_MIDI_SendByte(low);
+	}else{
+		VS1053_MIDI_SendByte(high);
+	}
+	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_SET);
+}
+
+//底层发送入口:把 1~3 字节的原始 MIDI 消息直接写进 VS1053 的 MIDI 数据口
+//上层的 NoteOn/NoteOff/SetXxx 最终都走这里,所以只要开放这一个函数,
+//就能让任意外部数据源(串口、网络、曲库回放、上位机)接管整台琴的发声,
+//不必再为每种消息单独加一个上层函数。
+void VS1053_MIDI_Raw(VS1053_HandleTypeDef *hvs, uint8_t cmd, uint8_t high, uint8_t low){
+	VS1053_MIDI_WriteData(hvs, cmd, high, low);
+}
+
+//开始输出音符, 参数velocity表示 MIDI 音符的触发力度,数值越大，通常声音越响、力度越强
+void VS1053_MIDI_NoteOn(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity){
+	VS1053_MIDI_WriteData(hvs, (0x90 | channel), note, velocity);
+}
+
+//结束输出音符
+void VS1053_MIDI_NoteOff(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity) {
+	VS1053_MIDI_WriteData(hvs, (0x80 | channel), note, velocity);
+}
+
+//更改乐器
+static void VS1053_MIDI_ProgramChange(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t instrument){
+	VS1053_MIDI_WriteData(hvs, (0xC0 | channel), instrument, 0);
+}
+
+//发送控制器指令
+void VS1053_MIDI_ControlChange(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t Controller_number, uint8_t Controller_value){
+	VS1053_MIDI_WriteData(hvs, (0xB0 | channel), Controller_number, Controller_value);
+}
+
+//设置指定通道的总音量
+void VS1053_MIDI_SetVolume(VS1053_HandleTypeDef *hvs, uint8_t channel,uint8_t volume){
+		VS1053_MIDI_ControlChange(hvs, channel, 0x07, volume);
+}
+
+//设置指定通道的乐器
+void VS1053_MIDI_SetInstrument(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t instrument){
+		VS1053_MIDI_ProgramChange(hvs, channel, instrument);
+}
+
+//开关指定通道的延音踏板
+void VS1053_MIDI_SetDamperPedal(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t state){
+		VS1053_MIDI_ControlChange(hvs, channel, 64, state);           //state >= 64为开启, < 64为关闭
+}
+
+//设置指定通道的调制轮
+void VS1053_MIDI_SetModulation(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t modulation_wheel){
+		VS1053_MIDI_ControlChange(hvs, channel, 1, modulation_wheel);           //设置调制轮
+}
+
+//设置指定通道的混响
+void VS1053_MIDI_SetReverb(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t reverberation){
+		VS1053_MIDI_ControlChange(hvs, channel, 91, reverberation);           //设置混响
+}
+
+//设置指定通道的合唱
+void VS1053_MIDI_SetChorus(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t chorus){
+		VS1053_MIDI_ControlChange(hvs, channel, 93, chorus);                  //设置合唱
+}
+
+//设置指定通道的表情(音量)
+void VS1053_MIDI_SetExpression(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t expression){
+		VS1053_MIDI_ControlChange(hvs, channel, 11, expression);                  //设置表情
+}
+
+//测试midi功能是否正常工作
+//void VS1053_MIDI_Test(VS1053_HandleTypeDef *hvs){
+////《蒲公英的约定》的旋律
+//    VS1053_MIDI_NoteOn(hvs, 0, 64, 127);
+//    delay_ms(500);
+//    VS1053_MIDI_NoteOn(hvs, 0, 67, 127);
+//    delay_ms(500);
+//    VS1053_MIDI_NoteOn(hvs, 0, 72, 127);
+//    delay_ms(500);
+//    VS1053_MIDI_NoteOn(hvs, 0, 76, 127);
+//    delay_ms(500);
+//    VS1053_MIDI_NoteOn(hvs, 0, 76, 127);
+//    delay_ms(1000);
+//    VS1053_MIDI_NoteOn(hvs, 0, 77, 127);
+//    delay_ms(500);
+//    VS1053_MIDI_NoteOn(hvs, 0, 74, 127);
+//    delay_ms(500);
+//    VS1053_MIDI_NoteOn(hvs, 0, 74, 0);
+//}
