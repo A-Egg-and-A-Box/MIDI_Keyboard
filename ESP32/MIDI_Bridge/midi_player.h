@@ -73,6 +73,12 @@ static uint32_t gPausedPos = 0;         /* 暂停时冻结在哪个毫秒 */
 static uint32_t gReportTs  = 0;
 static uint8_t  gLastPct   = 0xFF;
 
+/* 正在响的音（128 个半音各一个计数）。网页靠它点亮对应琴键。
+   用计数而不是布尔，因为同一音高可能重叠触发（旋律轨 + 伴奏轨）。 */
+static uint8_t  gAct[128];
+static uint8_t  gActDirty  = 0;
+static uint32_t gActTs     = 0;
+
 static WebServer        *pl_http = nullptr;
 static WebSocketsServer *pl_ws   = nullptr;
 static bool              pl_fsok = false;
@@ -422,6 +428,24 @@ static void plPushJson(void)
     pl_ws->broadcastTXT(j);
 }
 
+/* 只推"正在响哪些音"，不和进度混在一起——高亮要跟手，50ms 一次；
+   进度条 500ms 一次就够，两者分开省带宽。 */
+static void plPushNotes(void)
+{
+    if (!pl_ws || pl_ws->connectedClients() == 0) return;
+
+    String j = "{\"act\":[";
+    bool first = true;
+    for (int i = 0; i < 128; i++) {
+        if (!gAct[i]) continue;
+        if (!first) j += ',';
+        j += i;
+        first = false;
+    }
+    j += "]}";
+    pl_ws->broadcastTXT(j);
+}
+
 static void plReport(bool force)
 {
     uint32_t pos = plPos();
@@ -454,6 +478,11 @@ static void plStop(void)
     gLastPct   = 0xFF;
 
     if (was || gEvtCount > 0) plSendPanic();
+
+    /* 停曲时把高亮全部熄掉（有些 .mid 结尾有没配对 NoteOff 的音） */
+    memset(gAct, 0, sizeof(gAct));
+    plPushNotes();
+
     plReport(true);
     plPushJson();
 }
@@ -481,9 +510,37 @@ static void playerPump(void)
             uint8_t p[2] = { e.ch, e.a };
             plSendFrame(0x0D, p, 2);            /* CH_PROG：换通道音色 */
         } else {
-            uint8_t p[4] = { e.ch, e.a, e.b, (uint8_t)(e.k ? 1 : 0) };
+            /* 力度整体抬 35%，并给个 45 的下限。
+               扒谱出来的 .mid 力度几乎都堆在 40~90（实测《遇见》858 个音里
+               422 个在 40~69），VS1053 的 MIDI 合成按力度线性缩放，
+               听起来就只有"能听见"的程度。抬完以后强弱层次还在，
+               但整体响度接近手弹。127 封顶，不会削顶失真。 */
+            uint8_t vv = e.b;
+            if (e.k && vv) {
+                uint16_t g = (uint16_t)vv * 135 / 100;
+                if (g < 45) g = 45;
+                vv = (g > 127) ? 127 : (uint8_t)g;
+            }
+
+            /* 维护"正在响的音"，供网页高亮。NoteOn 的力度 0 已在解析阶段
+               转成 NoteOff，所以这里 e.k 就代表真正的开/关。 */
+            if (e.k) {
+                if (gAct[e.a] < 200) gAct[e.a]++;
+            } else {
+                if (gAct[e.a]) gAct[e.a]--;
+            }
+            gActDirty = 1;
+
+            uint8_t p[4] = { e.ch, e.a, vv, (uint8_t)(e.k ? 1 : 0) };
             plSendFrame(0x02, p, 4);            /* NOTE：发声 */
         }
+    }
+
+    /* 高亮最多 50ms 推一次，攒够变化再发，避免一个和弦几十次广播 */
+    if (gActDirty && (uint32_t)(millis() - gActTs) >= 50) {
+        gActDirty = 0;
+        gActTs = millis();
+        plPushNotes();
     }
 
     /* 最后一个事件是"最后一个音开始"，尾部还有余音，多等 1.5 秒再收 */

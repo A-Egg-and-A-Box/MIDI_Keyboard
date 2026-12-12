@@ -314,6 +314,10 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
 .key s{display:block;text-decoration:none;font-size:9px;color:#6e7681;margin-top:2px}
 .key.press{background:var(--acc);border-color:var(--acc);color:#fff;transform:scale(.95)}
 .key.press s{color:#cfe3ff}
+/* 自动演奏时的灯：绿框，和手按的蓝底区分开；手按的优先 */
+.key.auto:not(.press){background:#1b3a26;border-color:#3fb950;color:#fff;
+     box-shadow:0 0 10px #3fb95055}
+.key.auto:not(.press) s{color:#8fd6a3}
 /* 滑块 */
 .row{display:flex;align-items:center;gap:11px;margin-bottom:11px}
 .row:last-child{margin-bottom:0}
@@ -658,6 +662,8 @@ function refreshKeys(){
   document.getElementById('keyInfo').textContent =
     MAJOR_NAMES[pMaj] + ' 大调 · 八度 ' + pOct + ' (' + OCT_NAMES[pOct] + ')';
 
+  markKeys();          /* 换八度后"哪一格对应哪个音"变了，高亮要重算 */
+
   /* 越界提示：八度 7 + 高把位有可能冲过 127 */
   let bad = 0;
   for (let i = 0; i < 15; i++) if (noteOf(i) > 127) bad++;
@@ -666,8 +672,28 @@ function refreshKeys(){
     tip.textContent = '注意：当前八度/大调下有 ' + bad +
       ' 个键超出 MIDI 音域（>127），板上按也不会出声，往下调一个八度即可。';
   } else {
-    tip.textContent = '音名跟着硬件的八度/大调实时变，和板上同一格永远是同一个音。';
+    tip.textContent = '音名跟着硬件的八度/大调实时变，和板上同一格永远是同一个音。' +
+      '自动演奏时，正在响的音会把对应格点亮（绿框）——音高不在这一屏的 15 个音里就不亮。';
   }
+}
+
+/* ---------------------------------------------------------------------------
+ *  自动演奏的灯：ESP32 把"正在响哪些音"（绝对 MIDI 号）推过来，
+ *  这里换算成"第几格"再点亮。曲子音高不在当前 15 格里就不亮，
+ *  所以放曲子时把八度调到和曲子一致，灯才连得上。
+ * ------------------------------------------------------------------------- */
+let lastAct = [];
+
+function markKeys(){
+  if (!keyEls.length) return;
+  for (let i = 0; i < 15; i++){
+    keyEls[i].classList.toggle('auto', lastAct.indexOf(noteOf(i)) >= 0);
+  }
+}
+
+function applyNotes(a){
+  lastAct = Array.isArray(a) ? a : [];
+  markKeys();
 }
 
 /* ---------------------------------------------------------------------------
@@ -839,6 +865,7 @@ function connect(){
     try {
       const o = JSON.parse(ev.data);
       if (o && o.pl) applyPlayer(o.pl);
+      if (o && o.act) applyNotes(o.act);   /* 正在响的音 → 点亮对应琴键 */
     } catch (e) { /* 不是 JSON 就忽略 */ }
   };
 }

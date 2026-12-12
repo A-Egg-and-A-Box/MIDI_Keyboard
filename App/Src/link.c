@@ -57,6 +57,14 @@ static uint8_t  tx_seq = 0;                /* 发送序号，0~255 循环 */
 static uint32_t last_rx_tick = 0;          /* 最近一次收到合法帧的时刻，用于判断链路是否活着 */
 static uint32_t last_report_tick = 0;      /* 最近一次周期上报的时刻 */
 
+/* 播放中用户手动改了音色 —— 就锁住，不让曲子后面的 Program Change 再盖回去。
+   锁在"开始放下一首"和"停止"时自动解开。 */
+static uint8_t  player_prog_lock = 0;
+
+/* 当前芯片总音量（0~127，写的是 SCI_VOL）。存一份是为了 PARAM_RPT 能报真值，
+   否则网页每次刷新都会被"固定 125"拽回去。 */
+static uint8_t  out_volume = 125;
+
 /* ===========================================================================
  * CRC8：多项式 0x07，初值 0x00（和常见的 Dallas/1-Wire CRC8 同一套参数）
  * 逐位算，不用查表 —— 16 字节的表能省，但代码更短更清楚。
@@ -162,6 +170,20 @@ static void link_apply_param(uint8_t id, uint8_t value)
 		if (value > 127) value = 127;
 		p->Instrument_Index = value;
 		VS1053_MIDI_SetInstrument(&hvs1053, ch, value);
+		/* 自动演奏时也要跟着变，而且要盖过 .mid 自带的配器：
+		   否则用户转了旋钮，只有手上 15 个键换了音色，播放的还是原曲的音色。
+		   鼓通道 9 不动（它是 GM 打击乐组，改了就成了敲钢琴）。 */
+		{
+			uint8_t i;
+			for (i = 1; i < 16; i++)
+			{
+				if (i != 9)
+				{
+					VS1053_MIDI_SetInstrument(&hvs1053, i, value);
+				}
+			}
+		}
+		player_prog_lock = 1;
 		break;
 
 	case LINK_P_OCTAVE:                      /* 八度 1~7，和旋钮的取值范围保持一致 */
@@ -204,9 +226,14 @@ static void link_apply_param(uint8_t id, uint8_t value)
 		VS1053_MIDI_SetExpression(&hvs1053, ch, value);
 		break;
 
-	case LINK_P_VOLUME:                      /* 通道总音量 0~127，不进参数结构体，直接下发 */
+	case LINK_P_VOLUME:                      /* 总音量 0~127
+	                                            走 SCI_VOL，不走 CC7。
+	                                            CC7 在实时 MIDI 补丁下几乎听不出变化（实测），
+	                                            SCI_VOL 是 DAC 后的衰减，全局立刻生效，
+	                                            连播放中的 1~15 通道一起变响。 */
 		if (value > 127) value = 127;
-		VS1053_MIDI_SetVolume(&hvs1053, ch, value);
+		out_volume = value;
+		VS1053_SetOutputVolume(&hvs1053, value);
 		break;
 
 	default:
@@ -282,6 +309,11 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		/* ESP32 报告播放状态，只用来在 OLED 上显示"正在放什么"，不影响发声 */
 		if (len >= 2)
 		{
+			/* 从"没在放"进入"在放" = 换了一首，解开音色锁，让新曲子还原自己的配器 */
+			if (pay[0] == 1 && player_state != 1)
+			{
+				player_prog_lock = 0;
+			}
 			player_state    = pay[0];
 			player_progress = (pay[1] > 100) ? 100 : pay[1];
 		}
@@ -290,8 +322,9 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 	case LINK_T_CH_PROG:
 		/* 还原 .mid 里的 Program Change：给指定通道换音色。
 		   不走 link_apply_param，因为那条路只改通道 0 的 MIDI_Param，
-		   而播放用的是通道 1~15，改了反而会污染用户手上那 15 个键的音色。 */
-		if (len >= 2)
+		   而播放用的是通道 1~15，改了反而会污染用户手上那 15 个键的音色。
+		   用户中途手动转过音色就跳过——他的选择优先级更高。 */
+		if (len >= 2 && !player_prog_lock)
 		{
 			VS1053_MIDI_SetInstrument(&hvs1053, (uint8_t)(pay[0] & 0x0F), (uint8_t)(pay[1] & 0x7F));
 		}
@@ -310,6 +343,7 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		}
 		player_state    = 0;
 		player_progress = 0;
+		player_prog_lock = 0;              /* 停了就解开，下一首照常还原配器 */
 		break;
 
 	case LINK_T_HELLO:
@@ -520,7 +554,7 @@ void Link_SendParamReport(void)
 	buf[LINK_P_REVERB]     = (uint8_t)p->Reverb;
 	buf[LINK_P_CHORUS]     = (uint8_t)p->Chorus;
 	buf[LINK_P_EXPRESSION] = (uint8_t)p->Expression;
-	buf[LINK_P_VOLUME]     = 125;               /* 目前音量固定 125，见 MIDI_Set_all() */
+	buf[LINK_P_VOLUME]     = out_volume;        /* 真实的总音量（SCI_VOL 那一档） */
 
 	link_send(LINK_T_PARAM_RPT, buf, LINK_P_COUNT);
 }

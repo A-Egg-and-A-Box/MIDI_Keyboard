@@ -137,3 +137,16 @@ uint16_t VS1053_ReadRegister(VS1053_HandleTypeDef *hvs, uint8_t reg){
 //    SPI2_setspeed(SPI_BAUDRATEPRESCALER_16);
     return (rx_data[2] << 8) | rx_data[3];
 }
+
+/* 芯片级总音量：写 SCI_VOL(0x0B)。
+   寄存器是"衰减值"而非"增益"：0x0000 = 0 dB 最响，0xFEFE = 静音，
+   每个刻度 0.5 dB，高字节左声道、低字节右声道。
+   为什么要单独做这个：实时 MIDI 补丁下 CC7（通道音量）只影响之后触发的音，
+   而且会被 patch 自己的音量包络盖掉，实测几乎听不出变化；CC11（表情）能听见、
+   但只能管一个通道。SCI_VOL 在 DAC 之后，全局、立刻、一定有效。 */
+void VS1053_SetOutputVolume(VS1053_HandleTypeDef *hvs, uint8_t vol){
+    uint8_t atten;
+    if (vol > 127) vol = 127;
+    atten = (uint8_t)((127 - vol) * 2);          /* 127→0(最响), 0→254(静音) */
+    VS1053_WriteRegister(hvs, VS1053_SCI_VOL, ((uint16_t)atten << 8) | atten);
+}

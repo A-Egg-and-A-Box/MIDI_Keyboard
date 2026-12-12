@@ -49,6 +49,10 @@ void VS1053_WriteRegister(VS1053_HandleTypeDef *hvs, uint8_t reg, uint16_t data)
 uint16_t VS1053_ReadRegister(VS1053_HandleTypeDef *hvs, uint8_t reg);
 uint8_t VS1053_WaitForDREQ(VS1053_HandleTypeDef *hvs);
 
+/* 芯片级总音量（SCI_VOL）。vol: 0~127，127 = 满输出。
+   这是唯一能可靠改变"整机响度"的旋钮——MIDI 的 CC7 在实时 MIDI 补丁下基本听不出效果。 */
+void VS1053_SetOutputVolume(VS1053_HandleTypeDef *hvs, uint8_t vol);
+
 
 
 

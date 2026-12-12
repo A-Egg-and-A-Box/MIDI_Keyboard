@@ -204,7 +204,14 @@ void onKnob2Pressed(void){
 
 //各种参数初始设置
 void MIDI_Set_all(MIDI_Parameters* midi_param){
-	  VS1053_MIDI_SetVolume(&hvs1053, midi_param->Channel, 125);                                         //设置总音量
+	  uint8_t ch;
+	  /* 总音量走 SCI_VOL：实测 CC7 在实时 MIDI 补丁下几乎听不出变化，
+	     能听见的是 CC11（表情），但它只能管一个通道，管不了播放用的 1~15 通道。
+	     这里先把芯片音量铺到 125，再把 16 个通道的 CC7 都设满，双保险。 */
+	  VS1053_SetOutputVolume(&hvs1053, 125);
+	  for (ch = 0; ch < 16; ch++){
+		  VS1053_MIDI_SetVolume(&hvs1053, ch, 127);
+	  }
 	  VS1053_MIDI_SetInstrument(&hvs1053, midi_param->Channel, midi_param->Instrument_Index);             //初始化乐器
 	  VS1053_MIDI_SetDamperPedal(&hvs1053, midi_param->Channel, midi_param->DamperPedal_state);           //开启延音踏板
 	  VS1053_MIDI_SetModulation(&hvs1053, midi_param->Channel, midi_param->Modulation);                   //设置调制轮
@@ -231,6 +238,7 @@ void APP_Init(){
 
 	  Knob_Init();                                                                 //初始化编码器
 	  VS1053_MIDI_Init(&hvs1053);                                                  //开启VS1053的midi功能
+	  VS1053_SetOutputVolume(&hvs1053, 125);                                       //芯片级总音量先拉满（CC7 在实时MIDI补丁下基本无效）
 
 	  //设置编码器的顺时针、逆时针和按钮三种事件回调
 	  Knob_BindRotate(&knob1, onKnob1Forward, onKnob1Backward);
