@@ -691,6 +691,12 @@ static void plApiCtl(void)
         if (gPlaying && !gPaused) {
             gPausedPos = millis() - gTick0;
             gPaused    = true;
+            /* 暂停必须掐音：VS1053 的 NoteOn 会一直响到 NoteOff，
+               不发 All Notes Off 的话按了暂停整首曲子还在嗡。
+               恢复后从暂停点继续，之前那几个音的 NoteOff 会照常发出去。 */
+            plSendPanic();
+            memset(gAct, 0, sizeof(gAct));
+            plPushNotes();
             plReport(true);
             plPushJson();
         }

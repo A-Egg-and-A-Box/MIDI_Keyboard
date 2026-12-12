@@ -828,6 +828,13 @@ note = 12 * Octave_Index + Major_Index + Major_scale[按第几格]
 > 858 个音全在这一条旋律上。不是硬件不出别的音色。想听别的音色，
 > 放曲子时转一下旋钮就行（见本节第一条）。
 
+**暂停要掐音**
+
+VS1053 的 NoteOn 会一直响到 NoteOff，所以"暂停"不能只是不推进事件——
+那会让整首曲子在暂停后继续嗡。`/api/ctl?a=pause` 会先发一次 `PANIC`
+（1~15 通道 All Notes Off），再把高亮清空，然后才冻结时间轴。
+恢复时从暂停点继续，之前那些音的 NoteOff 仍会按时发出去。
+
 ## 10. ESP32 桥接固件（MIDI_Bridge）
 
 > 2026-12-08 新增。型号已确认为 **ESP32-S3-N16R8 NANO**：ESP32-S3R8 主控（QFN56，双核 240 MHz，
