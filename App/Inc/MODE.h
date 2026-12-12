@@ -22,7 +22,8 @@ extern volatile uint8_t CH1_Chosen, CH2_Chosen, CH3_Chosen, CH4_Chosen;
 void Mode_Chosen();
 
 //模式0x11:仅录制模式;
-void Mode11_Init();
+//返回值：0 = 走到"开始录制"；1 = 用户在选通道界面按 K5 主动退出，调用方应回选模式
+uint8_t Mode11_Init();
 void Mode11_Loop();
 void Mode11_Exit();
 

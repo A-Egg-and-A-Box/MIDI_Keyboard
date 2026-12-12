@@ -231,11 +231,11 @@ static const char PAGE_HTML[] = R"rawliteral(
 <title>MIDI 键盘</title>
 <style>
 :root{--bg:#0d1117;--fg:#e6edf3;--dim:#8b949e;--card:#161b22;--line:#30363d;
-      --acc:#2f81f7;--ok:#3fb950;--bad:#f85149;--warn:#d29922}
+      --acc:#2f81f7;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--key:#21262d}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--bg);color:var(--fg);
      font:14px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-.wrap{max-width:780px;margin:0 auto;padding:14px 14px 40px}
+.wrap{max-width:780px;margin:0 auto;padding:14px 14px 44px}
 header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
 h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
 .dots{margin-left:auto;display:flex;gap:11px;font-size:11px;color:var(--dim)}
@@ -245,32 +245,76 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
 .dot.err i{background:var(--bad);box-shadow:0 0 6px var(--bad)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:11px;
       padding:13px;margin-bottom:11px}
-.card h2{font-size:11px;color:var(--dim);margin:0 0 11px;font-weight:500;letter-spacing:1.2px}
+.card h2{font-size:11px;color:var(--dim);margin:0 0 11px;font-weight:500;letter-spacing:1.2px;
+      display:flex;align-items:center;gap:8px}
+.card h2 em{font-style:normal;color:var(--acc);margin-left:auto;font-size:11px;letter-spacing:0}
+/* 当前界面条 */
+.screen{background:linear-gradient(180deg,#1b2230,#161b22)}
+.srow{display:flex;align-items:baseline;gap:9px}
+#scrName{font-size:15px;font-weight:600;color:var(--fg)}
+#scrHint{font-size:11px;color:var(--dim);line-height:1.4}
+.bar{height:4px;background:#21262d;border-radius:2px;margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+/* 琴键 */
 .keys{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
-.key{background:#21262d;border:1px solid var(--line);border-radius:8px;
-     padding:17px 0;text-align:center;font-size:13px;font-weight:600;
+.key{background:var(--key);border:1px solid var(--line);border-radius:8px;
+     padding:13px 0 11px;text-align:center;
      user-select:none;touch-action:none;transition:background .06s,transform .06s;
-     cursor:pointer;color:#c9d1d9}
+     cursor:pointer;color:#c9d1d9;position:relative}
+.key b{display:block;font-size:13px;font-weight:600;line-height:1.2}
+.key s{display:block;text-decoration:none;font-size:9px;color:#6e7681;margin-top:2px}
 .key.press{background:var(--acc);border-color:var(--acc);color:#fff;transform:scale(.95)}
+.key.press s{color:#cfe3ff}
+/* 滑块 */
 .row{display:flex;align-items:center;gap:11px;margin-bottom:11px}
 .row:last-child{margin-bottom:0}
-.row label{width:66px;font-size:12px;color:var(--dim);flex:none}
+.row label{width:52px;font-size:12px;color:var(--dim);flex:none}
 .row input[type=range]{flex:1;-webkit-appearance:none;height:4px;border-radius:2px;
      background:#30363d;outline:none}
 .row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:17px;height:17px;
      border-radius:50%;background:var(--acc);cursor:pointer}
-.row .val{width:34px;text-align:right;font-size:12px;color:var(--fg);flex:none;
-     font-variant-numeric:tabular-nums}
-.btn{background:#21262d;border:1px solid var(--line);color:var(--fg);
+.row .val{width:78px;text-align:right;font-size:12px;color:var(--fg);flex:none;
+     font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 开关 */
+.sw{width:46px;height:24px;border-radius:12px;background:#30363d;position:relative;
+    cursor:pointer;flex:none;transition:.2s;border:none;padding:0}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;
+    border-radius:50%;background:#8b949e;transition:.2s}
+.sw.on{background:var(--acc)}
+.sw.on::after{left:25px;background:#fff}
+/* 按钮 */
+.btn{background:var(--key);border:1px solid var(--line);color:var(--fg);
      border-radius:7px;padding:9px 15px;font-size:13px;cursor:pointer;transition:.15s}
 .btn:hover{border-color:var(--acc);color:#fff}
 .btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.35;cursor:not-allowed}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
-#logtxt{background:#010409;border-radius:7px;padding:9px;height:185px;overflow-y:auto;
+/* 面板按键：每个键一格，带自己的说明 */
+.pad{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:8px}
+.pad .btn{display:flex;flex-direction:column;gap:2px;padding:9px 6px;align-items:center}
+.pad .btn b{font-size:12px;font-weight:600}
+.pad .btn s{text-decoration:none;font-size:10px;color:var(--dim);line-height:1.25;
+     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.pad .btn.on{border-color:var(--acc);background:#1f6feb22}
+/* 录制 */
+.rec{display:flex;gap:14px;font-size:12px;color:var(--dim);margin-top:9px;
+     font-variant-numeric:tabular-nums;flex-wrap:wrap}
+.rec b{color:var(--fg);font-weight:600}
+/* 日志 */
+#logtxt{background:#010409;border-radius:7px;padding:9px;height:165px;overflow-y:auto;
      font:11px/1.7 ui-monospace,Consolas,monospace;color:#8b949e;white-space:pre-wrap;
      word-break:break-all}
 .tx{color:#58a6ff}.rx{color:#3fb950}.er{color:#f85149}.wr{color:#d29922}
 .tip{font-size:12px;color:var(--warn);margin-top:9px;line-height:1.6}
+.note{font-size:12px;color:var(--dim);line-height:1.7}
+.note b{color:var(--fg)}
+.note code{background:#21262d;border-radius:4px;padding:1px 5px;font-size:11px;
+     color:#79c0ff;font-family:ui-monospace,Consolas,monospace}
+.note ul{margin:7px 0 0;padding-left:18px}
+.note li{margin-bottom:5px}
+.kbd{display:inline-block;min-width:17px;text-align:center;background:#21262d;
+     border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;
+     padding:0 4px;font-size:10px;color:#c9d1d9;margin:0 1px}
 </style>
 </head>
 <body>
@@ -284,33 +328,118 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
     </div>
   </header>
 
-  <div class="card">
-    <h2>琴键（点按发声）</h2>
-    <div class="keys" id="keys"></div>
+  <div class="card screen">
+    <div class="srow"><span id="scrName">待机</span><span id="scrHint">正在等 STM32 上线…</span></div>
+    <div class="bar"><i id="scrBar"></i></div>
   </div>
 
   <div class="card">
-    <h2>参数</h2>
-    <div class="row"><label>音量</label>
-      <input type="range" id="sVol" min="0" max="127" value="125">
-      <span class="val" id="vVol">125</span></div>
-    <div class="row"><label>八度</label>
-      <input type="range" id="sOct" min="1" max="7" value="5">
-      <span class="val" id="vOct">5</span></div>
+    <h2>琴键<em id="keyInfo">C 大调 · 八度 5</em></h2>
+    <div class="keys" id="keys"></div>
+    <div class="tip" id="keyTip"></div>
+  </div>
+
+  <div class="card">
+    <h2>旋钮 1 页 · 音色与音域<em>对应 OLED 第 1 页</em></h2>
     <div class="row"><label>乐器</label>
       <input type="range" id="sIns" min="0" max="127" value="0">
-      <span class="val" id="vIns">0</span></div>
+      <span class="val" id="vIns">1 大钢琴</span></div>
+    <div class="row"><label>八度</label>
+      <input type="range" id="sOct" min="1" max="7" value="5">
+      <span class="val" id="vOct">5 (C4)</span></div>
+    <div class="row"><label>大调</label>
+      <input type="range" id="sMaj" min="0" max="11" value="0">
+      <span class="val" id="vMaj">C 大调</span></div>
+  </div>
+
+  <div class="card">
+    <h2>旋钮 2 页 · 音效<em>对应 OLED 第 2 页</em></h2>
+    <div class="row"><label>延音</label>
+      <button class="sw" id="bDam"></button>
+      <span class="val" id="vDam">关闭</span></div>
+    <div class="row"><label>表情</label>
+      <input type="range" id="sExp" min="0" max="127" value="120">
+      <span class="val" id="vExp">120</span></div>
+    <div class="row"><label>混响</label>
+      <input type="range" id="sRev" min="0" max="127" value="0">
+      <span class="val" id="vRev">0</span></div>
+    <div class="row"><label>合唱</label>
+      <input type="range" id="sCho" min="0" max="127" value="0">
+      <span class="val" id="vCho">0</span></div>
+    <div class="row"><label>调制</label>
+      <input type="range" id="sMod" min="0" max="127" value="0">
+      <span class="val" id="vMod">0</span></div>
+    <div class="row" style="margin-top:11px"><label>音量</label>
+      <input type="range" id="sVol" min="0" max="127" value="125">
+      <span class="val" id="vVol">125</span></div>
+  </div>
+
+  <div class="card">
+    <h2>面板按键<em>等于板上的 K1~K5</em></h2>
+    <div class="pad" id="pad"></div>
+    <div class="tip" id="padTip">按当前界面自动决定哪几个键有效。</div>
+  </div>
+
+  <div class="card" id="recCard" style="display:none">
+    <h2>录制<em>对应 OLED 录制页</em></h2>
+    <div class="bar"><i id="recBar"></i></div>
+    <div class="rec">
+      <span>已录 <b id="recUsed">0</b> B</span>
+      <span>剩余 <b id="recLeft">6000</b> B</span>
+      <span>时长 <b id="recTime">00:00.00</b></span>
+      <span id="recState"></span>
+    </div>
   </div>
 
   <div class="card">
     <h2>调试</h2>
     <div class="btns" style="margin-bottom:11px">
       <button class="btn" onclick="sendHello()">握手 HELLO</button>
-      <button class="btn" onclick="sendState()">查状态</button>
       <button class="btn" onclick="clearLog()">清空日志</button>
     </div>
     <div id="logtxt"></div>
-    <div class="tip" id="tip">提示：整板上电后要先用键盘选一个模式，否则 STM32 只显示菜单、不发声也不上报。</div>
+  </div>
+
+  <div class="card">
+    <h2>使用说明</h2>
+    <div class="note">
+      <b>1. 先让硬件和网页对上</b>
+      <ul>
+        <li>手机连热点 <code>MIDI-Keyboard</code>，密码 <code>midi123456</code>，浏览器开 <code>http://192.168.4.1</code>。</li>
+        <li>右上角三个灯全绿才算通：<b>WiFi</b>=热点连上，<b>连接</b>=WebSocket 通了，<b>STM32</b>=两秒内收到过主板数据。</li>
+        <li>板上要单独供电（Type-C），跟 STM32 只共地。从 Blue Pill 取电会掉压重启。</li>
+      </ul>
+      <b>2. 选工作模式</b>
+      <ul>
+        <li>板上 3×5 键盘的<b>第一行从左到右就是 K1~K5</b>，K5 在最右边。</li>
+        <li><span class="kbd">K1</span> 仅录制　<span class="kbd">K2</span> 录制+回放　<span class="kbd">K3</span> 仅弹奏　<span class="kbd">K4</span> 弹奏+回放</li>
+        <li>不想去按板子，就在下面「面板按键」里点，效果完全一样。</li>
+      </ul>
+      <b>3. 音名为什么和板子对得上</b>
+      <ul>
+        <li>硬件算音高用的是 <code>12×八度 + 大调 + 音阶偏移</code>，15 个键是一个大调音阶，没有半音。</li>
+        <li>网页发的不是写死的音高，而是"第几格"，由 STM32 用同一个函数现算，所以<b>八度、大调一改，两边一起变</b>，同一格永远是同一个音。</li>
+        <li>想弹半音（黑键）只能靠改调式：比如把大调改成 <code>Db</code>，原来的 C 位置就变成 Db 了。</li>
+      </ul>
+      <b>4. 两个旋钮怎么用</b>
+      <ul>
+        <li>旋钮上写的两页就是这里的两张卡：第 1 页管<b>乐器 / 八度 / 大调</b>，第 2 页管<b>延音 / 表情 / 混响 / 合唱 / 调制</b>。</li>
+        <li>板上：<b>按下</b>编码器切档位（光标会在行间跳），<b>转</b>编码器改数值。网页拖滑块是等价的，改完立刻回读真值。</li>
+        <li>音量不在旋钮里，是固定下发 125，网页这根滑块可以直接改。</li>
+      </ul>
+      <b>5. 录音与回放</b>
+      <ul>
+        <li>进录制向导：选通道（K1~K4）→ 确认（K5）→ 调参数 → <span class="kbd">K5</span> 开录。</li>
+        <li>录制中<b>板上编码器 1 是退出</b>、编码器 2 是暂停/继续，然后再按 K1/K5 决定存不存 Flash。这一段网页没法代劳，得用手。</li>
+        <li>选回放通道时 K1~K4 是<b>勾选/取消</b>（可以多选，实现多声部叠加），K5 下一步。</li>
+        <li>检测到选录制通道界面时，<b>多了一个 K5 返回</b>，按下去就退回选模式，不用重启板子。</li>
+      </ul>
+      <b>6. 卡住了怎么办</b>
+      <ul>
+        <li>网页显示"待机"或 K 键全是灰的：STM32 还没上报界面，按一下「握手 HELLO」。</li>
+        <li>日志里全是 <code>CRC 错</code>：多半是波特率或接线问题，检查 PB10→GPIO17、PB11←GPIO18 有没有交叉、有没有共地。</li>
+      </ul>
+    </div>
   </div>
 </div>
 
@@ -321,15 +450,14 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
 const SOF1 = 0xA5, SOF2 = 0x5A, VER = 0x01;
 const T = {
   0x01:'MIDI_RAW', 0x02:'NOTE', 0x03:'PARAM_SET', 0x04:'PARAM_RPT',
-  0x05:'STATE',    0x06:'TRANSPORT', 0x0B:'HELLO', 0x0C:'DIAG', 0x7F:'ACK'
+  0x05:'STATE', 0x06:'TRANSPORT', 0x07:'KEY_NOTE', 0x08:'KEY_EVENT',
+  0x09:'UI_STATE', 0x0B:'HELLO', 0x0C:'DIAG', 0x7F:'ACK'
 };
-/* 参数编号，与 link.h 的 LINK_P_xxx 对应 */
 const P = { INSTRUMENT:0, OCTAVE:1, MAJOR:2, DAMPER:3, MODULATION:4,
             REVERB:5, CHORUS:6, EXPRESSION:7, VOLUME:8 };
 
 /* ---------------------------------------------------------------------------
  *  CRC8：poly 0x07，init 0x00，覆盖 VER..PAYLOAD（不含 A5 5A，不含 CRC 本身）
- *  和 STM32 侧 link.c 的实现必须一模一样，否则全部帧都会被丢掉
  * ------------------------------------------------------------------------- */
 function crc8(bytes){
   let c = 0;
@@ -342,10 +470,7 @@ function crc8(bytes){
   return c;
 }
 
-/* ---------------------------------------------------------------------------
- *  组帧：A5 5A | VER | TYPE | SEQ | LEN | PAYLOAD... | CRC8
- *  帧总长 = 7 + LEN
- * ------------------------------------------------------------------------- */
+/* 组帧：A5 5A | VER | TYPE | SEQ | LEN | PAYLOAD... | CRC8 */
 let seq = 0;
 function build(type, payload){
   payload = payload || [];
@@ -353,26 +478,18 @@ function build(type, payload){
   return new Uint8Array([SOF1, SOF2].concat(body, [crc8(body)]));
 }
 
-function hex(u8){
-  return Array.from(u8).map(b => b.toString(16).toUpperCase().padStart(2,'0')).join(' ');
-}
-
-/* ---------------------------------------------------------------------------
- *  拆帧：从字节流里找 A5 5A，按 LEN 取整帧，校验 CRC
- *  用滑动窗口的思路：不合格就丢一个字节继续找，这样即使中间粘了半帧也能自愈
- * ------------------------------------------------------------------------- */
+/* 拆帧：找 A5 5A，按 LEN 取整帧，CRC 不对就丢一个字节重找 */
 let rxBuf = [];
-
 function feed(bytes){
   for (let i = 0; i < bytes.length; i++) rxBuf.push(bytes[i]);
 
   while (rxBuf.length >= 2){
     if (rxBuf[0] !== SOF1 || rxBuf[1] !== SOF2){ rxBuf.shift(); continue; }
-    if (rxBuf.length < 7) break;                  /* 头都不全，等 */
+    if (rxBuf.length < 7) break;
 
     const len   = rxBuf[5];
     const total = 7 + len;
-    if (rxBuf.length < total) break;              /* 帧不完整，等 */
+    if (rxBuf.length < total) break;
 
     const frame = rxBuf.slice(0, total);
     const calc  = crc8(frame.slice(2, 2 + 4 + len));
@@ -389,7 +506,106 @@ function feed(bytes){
 }
 
 /* ---------------------------------------------------------------------------
- *  收到一帧之后的处理
+ *  音名 / 乐器名 / 大调名  —— 全部与 STM32 侧的表保持一致
+ * ------------------------------------------------------------------------- */
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+/* 大调音阶（全全半全全全半），15 个键跨两个八度多一个音 */
+const SCALE = [0,2,4,5,7,9,11,12,14,16,17,19,21,23,24];
+/* 与 MENU.c 的 Major_Name_Collection 顺序一致 */
+const MAJOR_NAMES = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+/* 与 MENU.c 的 Instrument_Collection 完全一致（下标 0 就是"1大钢琴"） */
+const INST_NAMES = [
+"1大钢琴","2明亮大钢琴","3电钢琴","4酒吧钢琴","5罗德电钢琴","6合唱电钢琴","7羽管键琴","8击弦古钢琴",
+"9钢片琴","10钟琴","11音乐盒","12颤音琴","13马林巴","14木琴","15管钟","16扬琴",
+"17拉杆风琴","18打击风琴","19摇滚风琴","20教堂管风琴","21簧风琴","22手风琴","23口琴","24探戈手风琴",
+"25尼龙弦吉他","26钢弦吉他","27爵士电吉他","28清音电吉他","29闷音电吉他","30过载电吉他","31失真电吉他","32吉他泛音",
+"33原声贝斯","34指弹电贝斯","35拨片电贝斯","36无品贝斯","37击勾贝斯","38双重击勾贝斯","39合成贝斯1","40合成贝斯2",
+"41小提琴","42中提琴","43大提琴","44低音提琴","45震音弦乐","46拨奏弦乐","47管弦竖琴","48定音鼓",
+"49弦乐合奏1","50弦乐合奏2","51合成弦乐1","52合成弦乐2","53合唱啊音","54人声哦音","55合成人声","56管弦乐齐奏",
+"57小号","58长号","59大号","60弱音小号","61法国号","62铜管组","63合成铜管1","64合成铜管2",
+"65高音萨克斯","66中音萨克斯","67次中音萨克斯","68上低音萨克斯","69双簧管","70英国管","71巴松管","72单簧管",
+"73短笛","74长笛","75竖笛","76排箫","77瓶笛","78尺八","79口哨","80陶笛",
+"81方波主音","82锯齿波主音","83吹管主音","84合唱主音","85Charang主音","86独奏主音","87五度主音","88贝斯加主音",
+"89新时代pad","90温暖pad","91多重合音pad","92合唱pad","93弓弦pad","94金属pad","95光环pad","96扫掠pad",
+"97雨声效果","98音轨效果","99水晶效果","100大气效果","101明亮效果","102妖精效果","103回声效果","104科幻效果",
+"105西塔尔琴","106班卓琴","107三味线","108古筝","109卡林巴琴","110风笛","111提琴","112沙纳伊",
+"113铃鼓","114阿果果","115钢鼓","116木鱼","117太鼓","118旋律通鼓","119合成鼓","120反向钹",
+"121吉他滑弦噪声","122呼吸噪声","123海岸声","124鸟鸣","125电话铃声","126直升机声","127鼓掌声","128枪声"
+];
+/* 八度 → 该八度起音（和 MENU.c 的 Octave_Name 一致：5 = C4 = 中央 C） */
+const OCT_NAMES = ['C-1','C0','C1','C2','C3','C4','C5','C6','C7'];
+
+/* 当前的硬件真值，全部由 PARAM_RPT 回读，不自己猜 */
+let pIns = 0, pOct = 5, pMaj = 0, pVol = 125;
+let pDam = 0, pExp = 120, pRev = 0, pCho = 0, pMod = 0;
+
+function noteOf(idx){ return 12 * pOct + pMaj + SCALE[idx]; }
+function noteName(n){ return NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1); }
+
+/* ---------------------------------------------------------------------------
+ *  琴键：15 格，index = 行*5 + 列，和硬件扫描顺序一致
+ *  发的不是绝对音高，而是"第几格"，由 STM32 用同一套公式现算
+ * ------------------------------------------------------------------------- */
+const keyEls = [];
+
+function buildKeys(){
+  const box = document.getElementById('keys');
+  box.innerHTML = '';
+  keyEls.length = 0;
+
+  for (let i = 0; i < 15; i++){
+    const k = document.createElement('div');
+    k.className = 'key';
+    k.innerHTML = '<b></b><s></s>';
+
+    const down = function(e){
+      e.preventDefault();
+      if (k.classList.contains('press')) return;
+      k.classList.add('press');
+      sendKeyNote(i, 100, 1);
+    };
+    const up = function(e){
+      e.preventDefault();
+      if (!k.classList.contains('press')) return;
+      k.classList.remove('press');
+      sendKeyNote(i, 0, 0);
+    };
+
+    k.addEventListener('pointerdown', down);
+    k.addEventListener('pointerup', up);
+    k.addEventListener('pointercancel', up);
+    k.addEventListener('pointerleave', up);
+
+    box.appendChild(k);
+    keyEls.push(k);
+  }
+  refreshKeys();
+}
+
+/* 音名随八度/大调重算 —— 这一步就是"和硬件对齐"的关键 */
+function refreshKeys(){
+  for (let i = 0; i < 15; i++){
+    const n = noteOf(i);
+    keyEls[i].querySelector('b').textContent = noteName(n);
+    keyEls[i].querySelector('s').textContent = i + 1;
+  }
+  document.getElementById('keyInfo').textContent =
+    MAJOR_NAMES[pMaj] + ' 大调 · 八度 ' + pOct + ' (' + OCT_NAMES[pOct] + ')';
+
+  /* 越界提示：八度 7 + 高把位有可能冲过 127 */
+  let bad = 0;
+  for (let i = 0; i < 15; i++) if (noteOf(i) > 127) bad++;
+  const tip = document.getElementById('keyTip');
+  if (bad > 0){
+    tip.textContent = '注意：当前八度/大调下有 ' + bad +
+      ' 个键超出 MIDI 音域（>127），板上按也不会出声，往下调一个八度即可。';
+  } else {
+    tip.textContent = '音名跟着硬件的八度/大调实时变，和板上同一格永远是同一个音。';
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ *  收到一帧
  * ------------------------------------------------------------------------- */
 let lastRxTs = 0;
 
@@ -399,24 +615,171 @@ function onFrame(type, pl){
 
   let desc = '';
   switch (type){
-    case 0x04: /* PARAM_RPT：9 个参数 */
-      desc = '音量=' + pl[8] + ' 八度=' + pl[1] + ' 乐器=' + pl[0];
-      syncUi(pl);
+    case 0x04: /* PARAM_RPT：9 个参数，顺序同 LINK_P_xxx */
+      pIns = pl[0]; pOct = pl[1]; pMaj = pl[2]; pDam = pl[3];
+      pMod = pl[4]; pRev = pl[5]; pCho = pl[6]; pExp = pl[7]; pVol = pl[8];
+      syncParams();
+      desc = '音量=' + pVol + ' 八度=' + pOct + ' 大调=' + MAJOR_NAMES[pMaj] +
+             ' 乐器=' + (INST_NAMES[pIns] || pIns);
       break;
-    case 0x05: /* STATE：模式, 录制, tick 低, tick 高 */
-      desc = '模式=' + pl[0] + ' 录制=' + (pl[1] ? '进行中' : '空闲');
+
+    case 0x05: /* STATE：MODE, REC, TICK, TIME(2B) */
+      if (pl.length >= 6){
+        const t = pl[4] | (pl[5] << 8);
+        updateRecTime(t);
+        desc = '模式=' + modeName(pl[0]) + ' 录制=' + (pl[1] ? '进行中' : '空闲');
+      } else {
+        desc = '模式=' + modeName(pl[0]) + ' 录制=' + (pl[1] ? '进行中' : '空闲');
+      }
       break;
-    case 0x0C: /* DIAG：OLED 在线 */
+
+    case 0x09: /* UI_STATE：SCREEN, PAGE, CURSOR, FLAGS, REC_USED(2B) */
+      updateUiState(pl);
+      desc = '界面=' + scrName(pl[0]);
+      break;
+
+    case 0x0C: /* DIAG */
       desc = 'OLED ' + (pl[0] ? '在线' : '离线');
       break;
+
     case 0x7F: /* ACK */
       desc = '应答 ' + (T[pl[0]] || ('0x' + pl[0].toString(16))) +
              ' → ' + (pl[1] === 0 ? '成功' : '失败');
       break;
+
     default:
       desc = '';
   }
-  log('rx', (T[type] || ('0x' + type.toString(16))) + (desc ? '  ' + desc : ''));
+  /* KEY_NOTE 是高频帧，不写日志，否则弹一首曲子日志就爆了 */
+  if (type !== 0x07) log('rx', (T[type] || ('0x' + type.toString(16))) + (desc ? '  ' + desc : ''));
+}
+
+function modeName(m){
+  return {0:'未选', 0x11:'仅录制', 0x12:'录制+回放', 0x21:'仅弹奏', 0x22:'弹奏+回放'}[m] || ('0x' + m.toString(16));
+}
+
+/* ---------------------------------------------------------------------------
+ *  界面同步：SCREEN 决定这一屏显示什么、K1~K5 分别是什么
+ * ------------------------------------------------------------------------- */
+const SCR = {
+  0:{n:'待机',           k:{},                                              h:'等 STM32 上报界面'},
+  1:{n:'选模式',         k:{1:'仅录制',2:'录制+回放',3:'仅弹奏',4:'弹奏+回放'}, h:'按 K1~K4 选一种工作模式'},
+  2:{n:'选录制通道',     k:{1:'通道1',2:'通道2',3:'通道3',4:'通道4',5:'返回'},  h:'选一个通道用来录音；K5 退回选模式'},
+  3:{n:'确认通道',       k:{1:'重选',5:'就用它'},                             h:'确定拿这个通道录？'},
+  4:{n:'调参数 → 待录',  k:{5:'开始录制'},                                    h:'调好音色/八度/大调/音效后，K5 开始录'},
+  5:{n:'录制中',         k:{},                                              h:'用板上的编码器 1 退出，编码器 2 暂停/继续'},
+  6:{n:'选回放通道',     k:{1:'CH1',2:'CH2',3:'CH3',4:'CH4',5:'下一步'},       h:'点 K1~K4 勾选要回放的通道，K5 下一步'},
+  7:{n:'存档确认',       k:{1:'不保存',5:'保存'},                             h:'这次录音存进 Flash 吗？'},
+  8:{n:'弹奏中',         k:{},                                              h:'按琴键或板上键盘都能弹'}
+};
+
+let curScreen = 0;
+let curPage = 1, curCursor = 0, curFlags = 0, curUsed = 0;
+
+function scrName(s){ return (SCR[s] || SCR[0]).n; }
+
+const padEls = {};
+
+function buildPad(){
+  const box = document.getElementById('pad');
+  for (let k = 1; k <= 5; k++){
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.innerHTML = '<b>K' + k + '</b><s></s>';
+    b.addEventListener('click', function(){ sendKeyEvent(k); });
+    box.appendChild(b);
+    padEls[k] = b;
+  }
+  refreshPad();
+}
+
+/* 每个界面下，无效的键置灰并写明"本界面无定义"，避免按了没反应还以为是坏的 */
+function refreshPad(){
+  const sc = SCR[curScreen] || SCR[0];
+  for (let k = 1; k <= 5; k++){
+    const b = padEls[k];
+    const label = sc.k[k];
+    b.querySelector('s').textContent = label || '本界面无效';
+    b.disabled = !label;
+    b.classList.toggle('on', !!label);
+  }
+}
+
+function updateUiState(pl){
+  curScreen = pl[0];
+  curPage   = pl[1];
+  curCursor = pl[2];
+  curFlags  = pl[3];
+  curUsed   = pl[4] | (pl[5] << 8);
+
+  const sc = SCR[curScreen] || SCR[0];
+  document.getElementById('scrName').textContent = sc.n;
+  document.getElementById('scrHint').textContent = sc.h;
+
+  /* 顶部进度条：录制中显示缓冲占用，其他界面空着 */
+  const frac = Math.min(1, curUsed / 6000);
+  document.getElementById('scrBar').style.width = (curScreen === 5 ? frac * 100 : 0) + '%';
+
+  refreshPad();
+  updateRecCard();
+}
+
+/* 录制卡片只在录制相关界面出现 */
+function updateRecCard(){
+  const show = (curScreen === 5 || curScreen === 7 || curUsed > 0);
+  document.getElementById('recCard').style.display = show ? '' : 'none';
+  if (!show) return;
+
+  document.getElementById('recUsed').textContent = curUsed;
+  document.getElementById('recLeft').textContent = Math.max(0, 6000 - curUsed);
+  document.getElementById('recBar').style.width = Math.min(100, curUsed / 60) + '%';
+
+  let st = [];
+  if (curFlags & 0x10) st.push('计时中');
+  else st.push('已暂停');
+  if (curFlags & 0x20) st.push('<b style="color:#f85149">缓冲已满</b>');
+  if (curScreen === 5) st.push('录制中');
+  document.getElementById('recState').innerHTML = st.join(' · ');
+}
+
+/* Time 显示格式和 OLED 完全一样：秒 取 time/50，百分秒 取 (time%50)*2 */
+function updateRecTime(t){
+  const sec = Math.floor(t / 50);
+  const cs  = (t % 50) * 2;
+  const mm  = Math.floor(sec / 60);
+  const ss  = sec % 60;
+  document.getElementById('recTime').textContent =
+    String(mm).padStart(2,'0') + ':' + String(ss).padStart(2,'0') + '.' + String(cs).padStart(2,'0');
+}
+
+/* ---------------------------------------------------------------------------
+ *  参数同步：STM32 一上报就把所有滑块/开关刷成真值
+ * ------------------------------------------------------------------------- */
+const uiMap = [
+  ['sIns','vIns', function(){ return pIns; }, function(v){ return INST_NAMES[v] || v; }],
+  ['sOct','vOct', function(){ return pOct; }, function(v){ return v + ' (' + OCT_NAMES[v] + ')'; }],
+  ['sMaj','vMaj', function(){ return pMaj; }, function(v){ return MAJOR_NAMES[v] + ' 大调'; }],
+  ['sExp','vExp', function(){ return pExp; }, function(v){ return v; }],
+  ['sRev','vRev', function(){ return pRev; }, function(v){ return v; }],
+  ['sCho','vCho', function(){ return pCho; }, function(v){ return v; }],
+  ['sMod','vMod', function(){ return pMod; }, function(v){ return v; }],
+  ['sVol','vVol', function(){ return pVol; }, function(v){ return v; }]
+];
+
+function syncParams(){
+  uiMap.forEach(function(m){
+    const el = document.getElementById(m[0]);
+    const lb = document.getElementById(m[1]);
+    const v  = m[2]();
+    if (el && document.activeElement !== el) el.value = v;
+    if (lb) lb.textContent = m[3](v);
+  });
+
+  const bd = document.getElementById('bDam');
+  bd.classList.toggle('on', !!pDam);
+  document.getElementById('vDam').textContent = pDam ? '开启' : '关闭';
+
+  refreshKeys();      /* 八度/大调变了，琴键音名要跟着变 */
 }
 
 /* ---------------------------------------------------------------------------
@@ -453,8 +816,7 @@ function connect(){
     wsReady = true; retry = 0;
     setDot('dWs', true);
     log('tx', 'WebSocket 已连接 → ' + host + ':81');
-    log('wr', '如果 STM32 还没上线，请先在键盘上选一个模式');
-    sendState();
+    sendHello();
   };
 
   ws.onclose = function(){
@@ -466,11 +828,11 @@ function connect(){
     setTimeout(connect, wait);
   };
 
-  ws.onerror = function(){ /* onclose 会跟着来，不重复处理 */ };
+  ws.onerror = function(){ /* onclose 会跟着来 */ };
 
   ws.onmessage = function(ev){
     if (ev.data instanceof ArrayBuffer) feed(new Uint8Array(ev.data));
-    else if (ev.data === 'P') { /* 心跳回包，忽略 */ }
+    else if (ev.data === 'P') { /* 心跳回包 */ }
   };
 }
 
@@ -487,85 +849,41 @@ function sendHello(){
   if (send(build(0x0B, []))) log('tx', 'HELLO');
 }
 
-function sendState(){
-  /* 没有专门的"查询状态"命令，靠 HELLO 触发 STM32 回 ACK + STATE + PARAM_RPT */
-  sendHello();
-}
-
 function sendParam(id, value){
   if (send(build(0x03, [id, value]))) log('tx', 'PARAM_SET  #' + id + ' = ' + value);
 }
 
-function sendNote(note, vel, on){
-  if (send(build(0x02, [0, note, vel, on ? 1 : 0]))) {
-    log('tx', 'NOTE ' + note + ' vel=' + vel + (on ? ' 按下' : ' 抬起'));
-  }
+/* 按"第几格"发声：音高交给 STM32 算，网页只负责位置和力度 */
+function sendKeyNote(idx, vel, on){
+  send(build(0x07, [idx, vel, on ? 1 : 0]));
+}
+
+/* 模拟按一下板上的 K1~K5 */
+function sendKeyEvent(k){
+  if (send(build(0x08, [k]))) log('tx', 'KEY_EVENT  K' + k);
 }
 
 /* ---------------------------------------------------------------------------
- *  UI 事件
+ *  UI 绑定
  * ------------------------------------------------------------------------- */
-const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-function noteName(n){
-  return NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
-}
-
-/* 15 个键，C4 起的大调音阶（对应 3×5 的键盘布局） */
-const SCALE = [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84];
-
-(function makeKeys(){
-  const box = document.getElementById('keys');
-  SCALE.forEach(function(n){
-    const k = document.createElement('div');
-    k.className = 'key';
-    k.textContent = noteName(n);
-    k.dataset.note = n;
-
-    function down(e){
-      e.preventDefault();
-      k.classList.add('press');
-      sendNote(n, 100, true);
-    }
-    function up(e){
-      e.preventDefault();
-      k.classList.remove('press');
-      sendNote(n, 0, false);
-    }
-
-    k.addEventListener('pointerdown', down);
-    k.addEventListener('pointerup', up);
-    k.addEventListener('pointercancel', up);
-    k.addEventListener('pointerleave', function(e){
-      if (k.classList.contains('press')) up(e);
-    });
-    box.appendChild(k);
-  });
-})();
-
-function bindSlider(id, valId, paramId){
+function bindSlider(id, paramId, fmt){
   const s = document.getElementById(id);
-  const v = document.getElementById(valId);
-  s.addEventListener('input', function(){
-    v.textContent = s.value;
-  });
-  s.addEventListener('change', function(){
-    sendParam(paramId, parseInt(s.value, 10));
-  });
+  s.addEventListener('input', function(){ fmt(s.value); });
+  s.addEventListener('change', function(){ sendParam(paramId, parseInt(s.value, 10)); });
 }
-bindSlider('sVol', 'vVol', P.VOLUME);
-bindSlider('sOct', 'vOct', P.OCTAVE);
-bindSlider('sIns', 'vIns', P.INSTRUMENT);
 
-/* STM32 上报参数后，把滑块同步过去（避免网页显示和实际不一致） */
-function syncUi(pl){
-  const map = [[8,'sVol','vVol'], [1,'sOct','vOct'], [0,'sIns','vIns']];
-  map.forEach(function(m){
-    const el = document.getElementById(m[1]);
-    if (!el || document.activeElement === el) return;  /* 用户正在拖就别抢 */
-    el.value = pl[m[0]];
-    document.getElementById(m[2]).textContent = pl[m[0]];
-  });
-}
+bindSlider('sIns', P.INSTRUMENT, function(v){ document.getElementById('vIns').textContent = INST_NAMES[v] || v; });
+bindSlider('sOct', P.OCTAVE,     function(v){ document.getElementById('vOct').textContent = v + ' (' + OCT_NAMES[v] + ')'; });
+bindSlider('sMaj', P.MAJOR,      function(v){ document.getElementById('vMaj').textContent = MAJOR_NAMES[v] + ' 大调'; });
+bindSlider('sExp', P.EXPRESSION, function(v){ document.getElementById('vExp').textContent = v; });
+bindSlider('sRev', P.REVERB,     function(v){ document.getElementById('vRev').textContent = v; });
+bindSlider('sCho', P.CHORUS,     function(v){ document.getElementById('vCho').textContent = v; });
+bindSlider('sMod', P.MODULATION, function(v){ document.getElementById('vMod').textContent = v; });
+bindSlider('sVol', P.VOLUME,     function(v){ document.getElementById('vVol').textContent = v; });
+
+document.getElementById('bDam').addEventListener('click', function(){
+  sendParam(P.DAMPER, pDam ? 0 : 1);
+});
 
 /* ---------------------------------------------------------------------------
  *  状态灯
@@ -577,24 +895,28 @@ function setDot(id, ok){
   el.classList.toggle('err', !ok);
 }
 
-setDot('dWifi', true);                 /* 能打开这个页面，说明 WiFi 已经通了 */
+setDot('dWifi', true);
 setDot('dWs', false);
 setDot('dStm', false);
 
-/* STM32 每 500ms 推一次，2 秒收不到就判离线 */
+/* STM32 每 500ms 推一次，2.5 秒收不到就判离线 */
 setInterval(function(){
-  if (Date.now() - lastRxTs > 2000) setDot('dStm', false);
+  if (Date.now() - lastRxTs > 2500) setDot('dStm', false);
 }, 500);
 
 window.addEventListener('beforeunload', function(){
   if (ws && wsReady) ws.close();
 });
 
+buildKeys();
+buildPad();
+syncParams();
 connect();
 log('tx', '页面已加载，正在连接 WebSocket…');
 </script>
 </body>
 </html>
+
 )rawliteral";
 
 /* ===========================================================================
@@ -658,6 +980,9 @@ void setup(void)
 
     /* ---- 4. HTTP 服务器 ---- */
     http.on("/", HTTP_GET, []() {
+        /* 明确禁缓存：不然手机浏览器会一直拿旧页面，
+           STM32 加了新帧类型、网页跟着改了，用户还看着上一版。 */
+        http.sendHeader("Cache-Control", "no-store, must-revalidate");
         http.send(200, "text/html; charset=utf-8", PAGE_HTML);
     });
 

@@ -78,7 +78,7 @@ void Record_ScanKeys(VS1053_HandleTypeDef *hvs,  MIDI_Parameters* param, BtnStat
 			if (keyboard[i][j] == Pressed && lastkeyboard[i][j] != Pressed)
 			{
 				//输出音符
-				note = (12 * param->Octave_Index + param->Major_Index) + Major_scale[(i * 5) + j];   //计算音符值
+				note = (uint8_t)MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);   //和扫键/网页共用同一套音高算法
 				VS1053_MIDI_NoteOn(hvs, param->Channel , note, 100);
 
 				//取出距上一事件的时间差并重新计时,以下同理
@@ -104,7 +104,7 @@ void Record_ScanKeys(VS1053_HandleTypeDef *hvs,  MIDI_Parameters* param, BtnStat
 			else if (keyboard[i][j] == Unpressed && lastkeyboard[i][j] == Pressed)
 			{
 				//关闭音符
-				note = (12 * param->Octave_Index + param->Major_Index) + Major_scale[(i * 5) + j];   //计算音符值
+				note = (uint8_t)MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);   //计算音符值
 				VS1053_MIDI_NoteOff(hvs, param->Channel, note, 0);
 
 				tick = record_tick;

@@ -287,22 +287,43 @@ BtnState lastkeyboard[3][5] = {
     {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed}
 };
 
+//第 idx 格在当前八度/大调下的 MIDI 音高。硬件扫键和网页 KEY_NOTE 共用，避免两边算法漂移。
+int16_t MIDI_NoteByIndex(uint8_t idx, const MIDI_Parameters* p){
+	int16_t note;
+
+	if (p == 0 || idx > 14){
+		return -1;
+	}
+	note = (int16_t)(12 * p->Octave_Index + p->Major_Index) + Major_scale[idx];
+	if (note < 0 || note > 127){
+		return -1;                                  //超出 MIDI 音高范围，宁可不发声也不要发脏数据
+	}
+	return note;
+}
+
 //MIDI弹奏函数:按下发NoteOn、松开发NoteOff
 void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState keyboard[3][5]){
-	int i,j,note;
+	int i,j;
+	int16_t note;
 	for (i = 0; i < 3; i++)
 	{
 		for (j = 0; j < 5; j++)
 		{
 			if (keyboard[i][j] == Pressed && lastkeyboard[i][j] != Pressed)
 			{
-				note = (12 * param->Octave_Index + param->Major_Index) + Major_scale[(i * 5) + j];   //计算音符值
-				VS1053_MIDI_NoteOn(hvs, 0 , note, 100);
+				note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);   //计算音符值
+				if (note >= 0)
+				{
+					VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, 100);
+				}
 			}
 			else if (keyboard[i][j] == Unpressed && lastkeyboard[i][j] == Pressed)
 			{
-				note = (12 * param->Octave_Index + param->Major_Index) + Major_scale[(i * 5) + j];
-				VS1053_MIDI_NoteOff(hvs, 0, note, 0);
+				note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);
+				if (note >= 0)
+				{
+					VS1053_MIDI_NoteOff(hvs, 0, (uint8_t)note, 0);
+				}
 			}
 			lastkeyboard[i][j] = keyboard[i][j];
 		}

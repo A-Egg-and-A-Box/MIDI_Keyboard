@@ -48,7 +48,7 @@ void Mode_Chosen(){
 
 	Menu_Mode_Chosen();
     do{
-	    KeyNum = keyboard3_5_State(keyboard);
+	    KeyNum = UI_Key();
 	    if (KeyNum == 1) NextMode = MODE_RECORD_ONLY;
 	    if (KeyNum == 2) NextMode = MODE_RECORD_REPLAY;
 	    if (KeyNum == 3) NextMode = MODE_PLAY_ONLY;
@@ -58,7 +58,8 @@ void Mode_Chosen(){
 	     * 本函数是阻塞的：不按 1~4 键就永远不返回，而 Link_Poll() 原本只在
 	     * main 的 while(1) 里调用。结果就是"上电 → 按键选模式"这一整段
 	     * 时间串口一个字节都不发，串口助手和 ESP32 都会以为板子没启动。
-	     * 在这里补一次轮询，选模式期间链路照样每 500ms 上报 STATE+PARAM_RPT。 */
+	     * 在这里补一次轮询，选模式期间链路照样每 500ms 上报 STATE+PARAM_RPT。
+	     * 顺带也是网页 KEY_EVENT 能进来的唯一通道。 */
 	    Link_Poll();
     }while(NextMode == 0x00);
 }
@@ -86,7 +87,7 @@ void onKnob2Pressed_Record(void){
 }
 
 //Mode0x11:录制功能初始化;
-void Mode11_Init(){
+uint8_t Mode11_Init(){
 	uint8_t KeyNum = 0;
 	uint8_t The_Selected_Channel;
 
@@ -95,8 +96,17 @@ void Mode11_Init(){
 		Menu_Record_Chosen();                                         //显示选择通道界面
 		The_Selected_Channel = 0;
 		do{
-			//按下K1-K4键继续
-			KeyNum = keyboard3_5_State(keyboard);
+			//按下K1-K4键继续；按 K5 退回选模式界面（原来这里是个死循环，按 K5 没反应）
+			KeyNum = UI_Key();
+			Link_Poll();
+			if (KeyNum == 5){
+				/* 取消录制向导：就地重开选模式界面（阻塞到用户选好为止），
+				   然后告诉调用方"已经处理过了，别再往下走"。
+				   Mode_Chosen 返回时 CurrMode=0、NextMode=新模式，
+				   main 下一圈就会自动切过去。 */
+				Mode_Chosen();
+				return 1;
+			}
 			The_Selected_Channel = KeyNum;
 		}while(The_Selected_Channel <1 || The_Selected_Channel > 4);
 
@@ -107,7 +117,8 @@ void Mode11_Init(){
 
 		//按下K1或K5继续
 		do{
-			KeyNum = keyboard3_5_State(keyboard);
+			KeyNum = UI_Key();
+			Link_Poll();
 		}while(KeyNum != 1 && KeyNum != 5);
 
     }while(KeyNum == 1);                                             //若按下K1则重新选择通道界面，按下K5进入下一阶段
@@ -125,7 +136,8 @@ void Mode11_Init(){
     	Knob_Loop(&knob2);
 
     	Menu_RecordSetting_Show();                                       //屏幕更新和显示
-    	KeyNum = keyboard3_5_State(keyboard);                            //检查K5按键是否按下
+    	KeyNum = UI_Key();                                               //检查K5按键是否按下
+    	Link_Poll();                                                     //让网页的按键和参数也能进来
     }while (KeyNum != 5);
     ////////////////////////////////////////////
 
@@ -141,6 +153,7 @@ void Mode11_Init(){
 	write_idx = 0;
     record_tick = 0;
     UI_ResetPageCursor();
+    return 0;
 }
 
 //Mode11(录制)模式循环
@@ -148,6 +161,7 @@ void Mode11_Loop(){
 	uint8_t record_full;
 	// 帧首重绘显存：保证 8 页推给 OLED 的都是同一帧内容，画面不会撕裂
 	if (oled_page == 0){
+		UI_SetScreen(LINK_SCR_RECORDING);
 		OLED_NewFrame();
 		OLED_Record_Show();            //将记录页面绘制到帧缓冲区
 	}
@@ -170,13 +184,15 @@ void Mode11_Exit(){
     ChannelX_MIDI_RecordFile.Data[write_idx++] = 0xBB;
 
     //界面显示,通过按下K1或K5进入下一步
+	UI_SetScreen(LINK_SCR_SAVE);          //网页同步弹"是否保存"这一屏
 	OLED_NewFrame();
 	OLED_PrintASCIIString(0, 0, "save this Recording?", &afont12x6, OLED_COLOR_NORMAL);
 	OLED_PrintASCIIString(0, 48, "<-K1:NO", &afont12x6, OLED_COLOR_NORMAL);
 	OLED_PrintASCIIString(80, 48, "YES:k5->", &afont12x6, OLED_COLOR_NORMAL);
 	OLED_ShowFrame();
 	do{
-		KeyNum = keyboard3_5_State(keyboard);
+		KeyNum = UI_Key();
+		Link_Poll();
 	}while(KeyNum != 1 && KeyNum != 5);
 
 	if (KeyNum == 5){
@@ -199,7 +215,8 @@ void Mode11_Exit(){
 static void Wizard_SelectReplayChannels(void){
 	uint8_t KeyNum = 0;
 	do{
-	    KeyNum = keyboard3_5_State(keyboard);
+	    KeyNum = UI_Key();
+	    Link_Poll();                                    //网页也能勾选通道
 	    if (KeyNum == 1) CH1_Chosen = !CH1_Chosen;
 	    if (KeyNum == 2) CH2_Chosen = !CH2_Chosen;
 	    if (KeyNum == 3) CH3_Chosen = !CH3_Chosen;
@@ -210,8 +227,11 @@ static void Wizard_SelectReplayChannels(void){
 
 //Mode0x12:录制-回放模式初始化:复用Mode11_Init录制向导，再追加选回放通道"
 void Mode12_Init(){
-	//录制功能初始化;
-	Mode11_Init();
+	/* 录制向导里按 K5 取消时，Mode11_Init 内部已经重开选模式界面了，这里直接收手，
+	   别再往下走选回放通道——否则会拿着一个没确认的通道去 Replay_Init。 */
+	if (Mode11_Init() != 0){
+		return;
+	}
 
 	//选择回放什么通道,按K5下一步
 	Wizard_SelectReplayChannels();
@@ -224,6 +244,7 @@ void Mode12_Init(){
 void Mode12_Loop(){
 	uint8_t record_full;
 	if (oled_page == 0){
+		UI_SetScreen(LINK_SCR_RECORDING);
 		OLED_NewFrame();
 		OLED_Record_Show();
 	}
@@ -251,6 +272,7 @@ void Mode21_Init(){
 void Mode21_Loop(){
 	// 帧首重绘显存(参数页)，之后 8 次推页期间不再重绘，画面不会撕裂
 	if (oled_page == 0){
+		UI_SetScreen(LINK_SCR_PLAY);
 		OLED_NewFrame();
 		OLED_Param_Update();   //把参数页绘制到显存
 	}
@@ -272,6 +294,7 @@ void Mode22_Init(){
 //弹奏模式循环,回放功能在定时中断函数里实现
 void Mode22_Loop(){
 	if (oled_page == 0){
+		UI_SetScreen(LINK_SCR_PLAY);
 		OLED_NewFrame();
 		OLED_Param_Update();   //把参数页绘制到显存
 	}

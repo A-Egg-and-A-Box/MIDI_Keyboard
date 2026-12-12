@@ -1,9 +1,11 @@
 #include "MENU.h"
 #include "MODE.h"    //CurrMode、WorkMode 模式枚举(OLED_Param_Update 判定回放附加页)
 #include "RECORD.h"  //time/write_idx/Recordable_bytes(录制页显示)
+#include "link.h"    //UI_SetScreen：把"现在显示哪一屏"告诉网页
 
 // 显示 "选择什么模式？”界面
 void Menu_Mode_Chosen(){
+    UI_SetScreen(LINK_SCR_MODE);          //网页据此把 K1~K4 的四个模式按钮亮出来
     OLED_NewFrame();
     OLED_PrintString(0, 0, "请选择: ", &font12x12, OLED_COLOR_NORMAL);
     OLED_PrintString(0, 12, "K1:仅录制模式", &font12x12, OLED_COLOR_NORMAL);
@@ -15,6 +17,7 @@ void Menu_Mode_Chosen(){
 
 //显示 “选择什么通道进行录制”界面
 void Menu_Record_Chosen(){
+	UI_SetScreen(LINK_SCR_REC_CH);        //这一屏 K1~K4 选通道、K5 返回选模式
 	OLED_NewFrame();
     OLED_PrintString(0, 0, "请选择1个录制通道", &font12x12, OLED_COLOR_NORMAL);
     OLED_PrintString(0, 12, "通道1(K1)", &font12x12, OLED_COLOR_NORMAL);
@@ -27,6 +30,7 @@ void Menu_Record_Chosen(){
 //显示 “再次确认是否选择该通道进行录制”界面
 void Menu_Record_Reconfirm(uint8_t Channel){
 	char str[50];
+	UI_SetScreen(LINK_SCR_REC_CONFIRM);   //这一屏 K1=重选、K5=确定
 	OLED_NewFrame();
 	OLED_PrintString(0, 0, "确定选择通道",&font12x12, OLED_COLOR_NORMAL);
 	sprintf(str, "通道 %d",Channel);
@@ -39,6 +43,7 @@ void Menu_Record_Reconfirm(uint8_t Channel){
 
 //显示 "MIDI参数和提示按下K5按键进入下一步"界面
 void Menu_RecordSetting_Show(){
+	UI_SetScreen(LINK_SCR_REC_SETTING);   //先标界面，再让 OLED_Param_Update 画参数
 	OLED_NewFrame();
 	OLED_Param_Update();                                                     //屏幕更新和显示
 	OLED_PrintASCIIString(100, 52, "k5->", &afont12x6, OLED_COLOR_NORMAL);
@@ -47,6 +52,7 @@ void Menu_RecordSetting_Show(){
 
 //显示 “通道选择状况” 界面
 void Menu_Replay_Chosen(uint8_t CH1_Chosen, uint8_t CH2_Chosen, uint8_t CH3_Chosen, uint8_t CH4_Chosen){
+	UI_SetScreen(LINK_SCR_REPLAY_CH);     //这一屏 K1~K4 勾选、K5 下一步
 	OLED_NewFrame();
 
 	OLED_PrintString(0, 0, "请选择回放通道", &font12x12, OLED_COLOR_NORMAL);

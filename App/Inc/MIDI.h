@@ -70,4 +70,9 @@ void APP_Init();
 void MIDI_Set_all(MIDI_Parameters* midi_param);
 void MIDI_Play();
 
+/* 第 idx 格（0~14，对应 3×5 键盘的 i*5+j）在当前八度/大调下的 MIDI 音高。
+   硬件扫键和网页下发 KEY_NOTE 都走这一个函数，保证同一格永远同一个音。
+   返回 -1 表示越界（正常情况下不会，就已忽略）。 */
+int16_t MIDI_NoteByIndex(uint8_t idx, const MIDI_Parameters* p);
+
 #endif /* INC_MIDI_H_ */

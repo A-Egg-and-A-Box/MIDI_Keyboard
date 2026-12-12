@@ -128,6 +128,67 @@ static void link_send(uint8_t type, const uint8_t *pay, uint8_t len)
 }
 
 /* ===========================================================================
+ * UI 交互层：当前界面编号 + 网页注入的虚拟按键
+ *
+ * 菜单全是阻塞的 do{...}while(KeyNum != x)，网页不按硬件键就永远卡在那儿。
+ * 这里不重写菜单，只在"读键盘"这一层开个口子：网页发 KEY_EVENT，键值进队列，
+ * UI_Key() 先看真实键盘（真键盘优先，避免网页和手同时操作时打架），
+ * 读不到再弹队列。菜单里的 keyboard3_5_State() 全部换成 UI_Key() 即可。
+ * ========================================================================= */
+#define VKEY_Q_LEN   8
+
+static uint8_t  vkey_q[VKEY_Q_LEN];
+static uint8_t  vkey_head = 0;
+static uint8_t  vkey_tail = 0;
+static uint8_t  ui_screen = LINK_SCR_NONE;
+
+void UI_SetScreen(uint8_t screen)
+{
+	ui_screen = screen;
+}
+
+uint8_t UI_GetScreen(void)
+{
+	return ui_screen;
+}
+
+uint8_t Link_PopVirtualKey(void)
+{
+	uint8_t k;
+
+	if (vkey_head == vkey_tail)
+	{
+		return 0;
+	}
+	k = vkey_q[vkey_tail];
+	vkey_tail = (uint8_t)((vkey_tail + 1) % VKEY_Q_LEN);
+	return k;
+}
+
+static void vkey_push(uint8_t key)
+{
+	uint8_t next = (uint8_t)((vkey_head + 1) % VKEY_Q_LEN);
+
+	if (next == vkey_tail)
+	{
+		return;                                  /* 队满，丢最老的意图，反正菜单也消费不过来 */
+	}
+	vkey_q[vkey_head] = key;
+	vkey_head = next;
+}
+
+uint8_t UI_Key(void)
+{
+	uint8_t k = keyboard3_5_State(keyboard);
+
+	if (k != 0)
+	{
+		return k;                                /* 手按的优先 */
+	}
+	return Link_PopVirtualKey();
+}
+
+/* ===========================================================================
  * 把网页/ESP32 下发的参数写进 MIDI_Parameters，并立刻生效到 VS1053
  * 参数值统一按 1 字节传，越界的钳一下，防止网页传脏数据把音色搞飞
  * ========================================================================= */
@@ -229,6 +290,38 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 			{
 				VS1053_MIDI_NoteOff(&hvs1053, pay[0], pay[1], 0);
 			}
+		}
+		break;
+
+	case LINK_T_KEY_NOTE:
+		/* 网页按"第几格"发声，音高由 MIDI_NoteByIndex 现算，
+		   和硬件扫键走同一个函数，所以八度/大调一改两边一起变，永远不会错位。
+		   通道固定 0，与 Play_ScanKeys 保持一致。 */
+		if (len >= 3)
+		{
+			int16_t n = MIDI_NoteByIndex(pay[0], MIDI_Param);
+			if (n >= 0)
+			{
+				if (pay[2])
+				{
+					VS1053_MIDI_NoteOn(&hvs1053, 0, (uint8_t)n, pay[1]);
+				}
+				else
+				{
+					VS1053_MIDI_NoteOff(&hvs1053, 0, (uint8_t)n, 0);
+				}
+			}
+		}
+		break;
+
+	case LINK_T_KEY_EVENT:
+		/* 网页模拟按一下硬件键盘上的 K1~K5 */
+		if (len >= 1 && pay[0] >= 1 && pay[0] <= 5)
+		{
+			vkey_push(pay[0]);
+			ack[0] = type;
+			ack[1] = 0;
+			link_send(LINK_T_ACK, ack, 2);
 		}
 		break;
 
@@ -433,6 +526,7 @@ void Link_Poll(void)
 		Link_SendState();
 		Link_SendParamReport();
 		Link_SendDiag();
+		Link_SendUiState();
 	}
 }
 
@@ -479,19 +573,55 @@ void Link_SendParamReport(void)
 
 /**
  * @brief 上报工作模式与录制进度
- * @note  载荷：MODE(1) REC_STATE(1) TICK_L(1) TICK_H(1)
+ * @note  载荷：MODE(1) REC_STATE(1) TICK_L(1) TICK_H(1) TIME_L(1) TIME_H(1)
+ *        TICK 是 record_tick（距上一个音符事件的间隔，每录一个音就清零）；
+ *        TIME 是 time（本次录制/回放累计时长，单位 20ms，OLED 上那个 Time 就是它）。
+ *        这两个以前混用了：只发 record_tick 的话，网页上的时间会在每次按键时跳回 0。
  */
 void Link_SendState(void)
 {
-	uint8_t buf[4];
+	uint8_t buf[6];
 	uint16_t tick = (uint16_t)(record_tick & 0xFFFF);
+	uint16_t t    = (uint16_t)(time & 0xFFFF);
 
 	buf[0] = CurrMode;                          /* 0x11/0x12/0x21/0x22 */
 	buf[1] = (uint8_t)(HAL_TIM_Base_GetState(&htim1) == HAL_TIM_STATE_BUSY) ? 1 : 0;
 	buf[2] = (uint8_t)(tick & 0xFF);
 	buf[3] = (uint8_t)(tick >> 8);
+	buf[4] = (uint8_t)(t & 0xFF);
+	buf[5] = (uint8_t)(t >> 8);
 
-	link_send(LINK_T_STATE, buf, 4);
+	link_send(LINK_T_STATE, buf, 6);
+}
+
+/**
+ * @brief 上报当前界面，网页据此把"OLED 上这一屏"原样画出来
+ * @note  载荷：SCREEN, PAGE, CURSOR, FLAGS, REC_L, REC_H
+ *        SCREEN 见 LINK_SCR_xxx；PAGE 1/2 是旋钮参数页；CURSOR 0~4 是当前在调哪一行；
+ *        FLAGS 低 4 位是回放通道勾选，bit4 定时器在跑，bit5 录制缓冲已满；
+ *        REC_L/H 是已录字节数（小端），配合固定的 Recordable_bytes 算剩余。
+ */
+void Link_SendUiState(void)
+{
+	uint8_t buf[6];
+	uint8_t flags = 0;
+	uint16_t used = write_idx;
+
+	if (CH1_Chosen) flags |= LINK_UI_F_CH1;
+	if (CH2_Chosen) flags |= LINK_UI_F_CH2;
+	if (CH3_Chosen) flags |= LINK_UI_F_CH3;
+	if (CH4_Chosen) flags |= LINK_UI_F_CH4;
+	if (HAL_TIM_Base_GetState(&htim1) == HAL_TIM_STATE_BUSY) flags |= LINK_UI_F_REC_BUSY;
+	if (used >= Recordable_bytes) flags |= LINK_UI_F_REC_FULL;
+
+	buf[0] = ui_screen;
+	buf[1] = active_page;
+	buf[2] = (active_page == 2) ? (uint8_t)Knob2_settingstate : (uint8_t)Knob1_settingstate;
+	buf[3] = flags;
+	buf[4] = (uint8_t)(used & 0xFF);
+	buf[5] = (uint8_t)(used >> 8);
+
+	link_send(LINK_T_UI_STATE, buf, 6);
 }
 
 /**

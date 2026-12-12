@@ -47,6 +47,9 @@
 #define LINK_T_PARAM_RPT     0x04   /* STM32 上报全部参数快照，9 字节                 */
 #define LINK_T_STATE         0x05   /* STM32 上报状态：MODE, REC, TICK_L, TICK_H */
 #define LINK_T_TRANSPORT     0x06   /* 控制录放：0=停, 1=走, 2=回卷              */
+#define LINK_T_KEY_NOTE      0x07   /* 按"键盘第几格"发声：IDX(0~14), VEL, ON   */
+#define LINK_T_KEY_EVENT     0x08   /* 模拟按一下 K1~K5：KEY(1~5)               */
+#define LINK_T_UI_STATE      0x09   /* 上报当前界面与录制进度，6 字节           */
 #define LINK_T_HELLO         0x0B   /* 握手：上位机发，STM32 回 ACK              */
 #define LINK_T_DIAG          0x0C   /* 诊断上报：OLED_ONLINE, 保留                */
 #define LINK_T_ACK           0x7F   /* 应答：被应答的 TYPE, 结果(0=成功)         */
@@ -62,6 +65,28 @@
 #define LINK_P_EXPRESSION    7      /* 表情 0~127      */
 #define LINK_P_VOLUME        8      /* 通道总音量 0~127*/
 #define LINK_P_COUNT         9      /* 参数个数，PARAM_RPT 用 */
+
+/* ---------------- 界面编号（UI_STATE 第 1 字节） ----------------
+ * 网页拿这个 ID 找到当前该显示哪一屏，以及 K1~K5 此刻分别是什么含义。
+ * 编号顺序和 OLED 里实际出现的界面一一对应，不要在中间插值。
+ */
+#define LINK_SCR_NONE        0      /* 启动中 / 无界面           */
+#define LINK_SCR_MODE        1      /* 选模式        K1~K4       */
+#define LINK_SCR_REC_CH      2      /* 选录制通道    K1~K4 / K5 返回 */
+#define LINK_SCR_REC_CONFIRM 3      /* 确认通道      K1=NO / K5=YES  */
+#define LINK_SCR_REC_SETTING 4      /* 调参数待录    K5 开始录制      */
+#define LINK_SCR_RECORDING   5      /* 录制中        编码器1 退出     */
+#define LINK_SCR_REPLAY_CH   6      /* 选回放通道    K1~K4 切 / K5 下一步 */
+#define LINK_SCR_SAVE        7      /* 存档确认      K1=NO / K5=YES  */
+#define LINK_SCR_PLAY        8      /* 弹奏参数页    编码器切页       */
+
+/* UI_STATE 的 FLAGS 位 */
+#define LINK_UI_F_CH1        0x01   /* 回放通道 1 被选中 */
+#define LINK_UI_F_CH2        0x02
+#define LINK_UI_F_CH3        0x04
+#define LINK_UI_F_CH4        0x08
+#define LINK_UI_F_REC_BUSY   0x10   /* 录制/回放定时器在跑 */
+#define LINK_UI_F_REC_FULL   0x20   /* 录制缓冲已满 */
 
 /* ---------------- 对外接口 ---------------- */
 
@@ -81,6 +106,19 @@ void Link_SendState(void);
 
 /* 上报诊断信息（OLED 是否在线等），屏黑时用它区分"硬件没连上"还是"代码问题" */
 void Link_SendDiag(void);
+
+/* 上报当前界面：SCREEN(1) PAGE(1) CURSOR(1) FLAGS(1) REC_L(1) REC_H(1) */
+void Link_SendUiState(void);
+
+/* ---------------- UI 交互层 ----------------
+ * 菜单本来是阻塞的 do{...}while(按键)，网页没法插手。这里在"读键盘"这一层
+ * 加一个虚拟键队列：网页发 KEY_EVENT，STM32 把键值压进队列，UI_Key() 先读
+ * 真实键盘、读不到再弹队列。菜单逻辑一行都不用改就支持网页操作。
+ */
+void    UI_SetScreen(uint8_t screen);   /* 进入某个界面时调用，网页据此换 UI */
+uint8_t UI_GetScreen(void);
+uint8_t UI_Key(void);                   /* 替代 keyboard3_5_State()：真实键优先 */
+uint8_t Link_PopVirtualKey(void);       /* 取一个网页注入的键值，没有则 0 */
 
 /* 物理链路是否活着（最近 3 秒内收到过任意合法帧） */
 uint8_t Link_IsOnline(void);
