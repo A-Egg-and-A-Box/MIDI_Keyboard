@@ -16,11 +16,9 @@
  *   放在主循环里可以接受，还省掉一套 DMA 发送状态机。
  */
 #include "link.h"
-#include "tim.h"
 #include "vs1053_midi.h"
 #include "MIDI.h"
 #include "MODE.h"
-#include "RECORD.h"
 #include "oled.h"       /* 只为 OLED_IsOnline()：把屏的在线状态通过 DIAG 帧报出去 */
 
 /* ---------------------------------------------------------------------------
@@ -128,19 +126,10 @@ static void link_send(uint8_t type, const uint8_t *pay, uint8_t len)
 }
 
 /* ===========================================================================
- * UI 交互层：当前界面编号 + 网页注入的虚拟按键
- *
- * 菜单全是阻塞的 do{...}while(KeyNum != x)，网页不按硬件键就永远卡在那儿。
- * 这里不重写菜单，只在"读键盘"这一层开个口子：网页发 KEY_EVENT，键值进队列，
- * UI_Key() 先看真实键盘（真键盘优先，避免网页和手同时操作时打架），
- * 读不到再弹队列。菜单里的 keyboard3_5_State() 全部换成 UI_Key() 即可。
+ * 界面编号：网页据此判断板子走到哪一步了
+ * 菜单删掉之后只剩下"弹奏参数页"这一屏，但编号机制留着 —— 以后加界面不用改协议
  * ========================================================================= */
-#define VKEY_Q_LEN   8
-
-static uint8_t  vkey_q[VKEY_Q_LEN];
-static uint8_t  vkey_head = 0;
-static uint8_t  vkey_tail = 0;
-static uint8_t  ui_screen = LINK_SCR_NONE;
+static uint8_t ui_screen = LINK_SCR_NONE;
 
 void UI_SetScreen(uint8_t screen)
 {
@@ -150,42 +139,6 @@ void UI_SetScreen(uint8_t screen)
 uint8_t UI_GetScreen(void)
 {
 	return ui_screen;
-}
-
-uint8_t Link_PopVirtualKey(void)
-{
-	uint8_t k;
-
-	if (vkey_head == vkey_tail)
-	{
-		return 0;
-	}
-	k = vkey_q[vkey_tail];
-	vkey_tail = (uint8_t)((vkey_tail + 1) % VKEY_Q_LEN);
-	return k;
-}
-
-static void vkey_push(uint8_t key)
-{
-	uint8_t next = (uint8_t)((vkey_head + 1) % VKEY_Q_LEN);
-
-	if (next == vkey_tail)
-	{
-		return;                                  /* 队满，丢最老的意图，反正菜单也消费不过来 */
-	}
-	vkey_q[vkey_head] = key;
-	vkey_head = next;
-}
-
-uint8_t UI_Key(void)
-{
-	uint8_t k = keyboard3_5_State(keyboard);
-
-	if (k != 0)
-	{
-		return k;                                /* 手按的优先 */
-	}
-	return Link_PopVirtualKey();
 }
 
 /* ===========================================================================
@@ -314,17 +267,6 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		}
 		break;
 
-	case LINK_T_KEY_EVENT:
-		/* 网页模拟按一下硬件键盘上的 K1~K5 */
-		if (len >= 1 && pay[0] >= 1 && pay[0] <= 5)
-		{
-			vkey_push(pay[0]);
-			ack[0] = type;
-			ack[1] = 0;
-			link_send(LINK_T_ACK, ack, 2);
-		}
-		break;
-
 	case LINK_T_PARAM_SET:
 		/* 改一个参数 */
 		if (len >= 2)
@@ -336,26 +278,38 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		}
 		break;
 
-	case LINK_T_TRANSPORT:
-		/* 录放控制，和拧编码器/按编码器按钮是同一套动作，不引入新行为 */
-		if (len >= 1)
+	case LINK_T_PLAYER:
+		/* ESP32 报告播放状态，只用来在 OLED 上显示"正在放什么"，不影响发声 */
+		if (len >= 2)
 		{
-			if (pay[0] == 0)
-			{
-				HAL_TIM_Base_Stop_IT(&htim1);       /* 暂停 */
-			}
-			else if (pay[0] == 1)
-			{
-				HAL_TIM_Base_Start_IT(&htim1);      /* 开始 / 继续 */
-			}
-			else
-			{
-				Replay_Init();                      /* 回卷到开头 */
-			}
-			ack[0] = type;
-			ack[1] = 0;
-			link_send(LINK_T_ACK, ack, 2);
+			player_state    = pay[0];
+			player_progress = (pay[1] > 100) ? 100 : pay[1];
 		}
+		break;
+
+	case LINK_T_CH_PROG:
+		/* 还原 .mid 里的 Program Change：给指定通道换音色。
+		   不走 link_apply_param，因为那条路只改通道 0 的 MIDI_Param，
+		   而播放用的是通道 1~15，改了反而会污染用户手上那 15 个键的音色。 */
+		if (len >= 2)
+		{
+			VS1053_MIDI_SetInstrument(&hvs1053, (uint8_t)(pay[0] & 0x0F), (uint8_t)(pay[1] & 0x7F));
+		}
+		break;
+
+	case LINK_T_PANIC:
+		/* 停止播放时清场。只发通道 1~15 的 All Notes Off，
+		   通道 0 是手上正在按的键，不能连带掐掉。 */
+		{
+			uint8_t ch;
+			for (ch = 1; ch < 16; ch++)
+			{
+				VS1053_MIDI_ControlChange(&hvs1053, ch, 123, 0);   /* All Notes Off       */
+				VS1053_MIDI_ControlChange(&hvs1053, ch, 121, 0);   /* Reset All Controllers */
+			}
+		}
+		player_state    = 0;
+		player_progress = 0;
 		break;
 
 	case LINK_T_HELLO:
@@ -572,56 +526,39 @@ void Link_SendParamReport(void)
 }
 
 /**
- * @brief 上报工作模式与录制进度
- * @note  载荷：MODE(1) REC_STATE(1) TICK_L(1) TICK_H(1) TIME_L(1) TIME_H(1)
- *        TICK 是 record_tick（距上一个音符事件的间隔，每录一个音就清零）；
- *        TIME 是 time（本次录制/回放累计时长，单位 20ms，OLED 上那个 Time 就是它）。
- *        这两个以前混用了：只发 record_tick 的话，网页上的时间会在每次按键时跳回 0。
+ * @brief 上报工作模式
+ * @note  现在只剩弹奏一个模式，这个字段的用处是让网页确认"板子启动完了"。
+ *        以前这里还有 record_tick / time 两个字段，随录制功能一起删了。
  */
 void Link_SendState(void)
 {
-	uint8_t buf[6];
-	uint16_t tick = (uint16_t)(record_tick & 0xFFFF);
-	uint16_t t    = (uint16_t)(time & 0xFFFF);
+	uint8_t buf[1];
 
-	buf[0] = CurrMode;                          /* 0x11/0x12/0x21/0x22 */
-	buf[1] = (uint8_t)(HAL_TIM_Base_GetState(&htim1) == HAL_TIM_STATE_BUSY) ? 1 : 0;
-	buf[2] = (uint8_t)(tick & 0xFF);
-	buf[3] = (uint8_t)(tick >> 8);
-	buf[4] = (uint8_t)(t & 0xFF);
-	buf[5] = (uint8_t)(t >> 8);
-
-	link_send(LINK_T_STATE, buf, 6);
+	buf[0] = CurrMode;                          /* 恒为 MODE_PLAY_ONLY(0x21) */
+	link_send(LINK_T_STATE, buf, 1);
 }
 
 /**
  * @brief 上报当前界面，网页据此把"OLED 上这一屏"原样画出来
- * @note  载荷：SCREEN, PAGE, CURSOR, FLAGS, REC_L, REC_H
- *        SCREEN 见 LINK_SCR_xxx；PAGE 1/2 是旋钮参数页；CURSOR 0~4 是当前在调哪一行；
- *        FLAGS 低 4 位是回放通道勾选，bit4 定时器在跑，bit5 录制缓冲已满；
- *        REC_L/H 是已录字节数（小端），配合固定的 Recordable_bytes 算剩余。
+ * @note  载荷：SCREEN, PAGE, CURSOR, FLAGS
+ *        SCREEN 见 LINK_SCR_xxx（现在只有 PLAY）；PAGE 1/2 是旋钮参数页；
+ *        CURSOR 0~4 是当前在调哪一行；FLAGS 见 LINK_UI_F_xxx。
  */
 void Link_SendUiState(void)
 {
-	uint8_t buf[6];
+	uint8_t buf[4];
 	uint8_t flags = 0;
-	uint16_t used = write_idx;
 
-	if (CH1_Chosen) flags |= LINK_UI_F_CH1;
-	if (CH2_Chosen) flags |= LINK_UI_F_CH2;
-	if (CH3_Chosen) flags |= LINK_UI_F_CH3;
-	if (CH4_Chosen) flags |= LINK_UI_F_CH4;
-	if (HAL_TIM_Base_GetState(&htim1) == HAL_TIM_STATE_BUSY) flags |= LINK_UI_F_REC_BUSY;
-	if (used >= Recordable_bytes) flags |= LINK_UI_F_REC_FULL;
+	if (player_state == 1)                        flags |= LINK_UI_F_PLAYING;
+	if (player_state == 2)                        flags |= LINK_UI_F_PAUSED;
+	if (OLED_IsOnline() == 0)                     flags |= LINK_UI_F_OLED_OFF;
 
 	buf[0] = ui_screen;
 	buf[1] = active_page;
 	buf[2] = (active_page == 2) ? (uint8_t)Knob2_settingstate : (uint8_t)Knob1_settingstate;
 	buf[3] = flags;
-	buf[4] = (uint8_t)(used & 0xFF);
-	buf[5] = (uint8_t)(used >> 8);
 
-	link_send(LINK_T_UI_STATE, buf, 6);
+	link_send(LINK_T_UI_STATE, buf, 4);
 }
 
 /**

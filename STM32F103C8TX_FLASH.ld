@@ -45,7 +45,11 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 MEMORY
 {
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 20K
-  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 36K
+  /* C8T6 实际有 64K Flash。以前只敢用 36K，是因为 0x08009000 起被录音通道
+     1~4 占掉了 28K（每个通道 6K），代码一超就压到录音区、回放全是噪音。
+     录制功能删掉之后这 28K 全部归还给程序，这里直接放到 64K，
+     以后加功能不用再抠那几百字节。 */
+  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 64K
 }
 
 /* Sections */

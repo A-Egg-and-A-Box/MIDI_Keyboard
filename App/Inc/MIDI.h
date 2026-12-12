@@ -36,13 +36,11 @@ typedef struct{
 	signed short Expression;
 }MIDI_Parameters;
 
-/* 两个旋钮的"当前设置档位"状态:由 MIDI.c 的旋钮回调写入,UI 层(MENU.c)只读 */
+/* 两个旋钮的"当前设置档位"状态:由 MIDI.c 的旋钮回调写入,UI 层(MODE.c)只读 */
 typedef enum{
 	Instrument_setting = 0,
 	Octave_setting,
-	Major_setting,
-	replay_paused,
-	restart_replay
+	Major_setting
 }Knob1_SettingState;
 
 typedef enum{

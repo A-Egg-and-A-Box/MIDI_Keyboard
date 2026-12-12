@@ -84,10 +84,17 @@ void OLED_Send(uint8_t *data, uint8_t len)
 
   st = HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, data, len, 20);
 
-  if (oled_in_init == 0 && st != HAL_OK)
+  if (oled_in_init == 0)
   {
-    oled_online     = 0;
-    oled_probe_tick = HAL_GetTick();
+    if (st != HAL_OK)
+    {
+      oled_online     = 0;
+      oled_probe_tick = HAL_GetTick();
+    }
+    else
+    {
+      oled_online = 1;                       /* 真发成功了就算在线，别让一次失败永久扣着 */
+    }
   }
 }
 
@@ -169,9 +176,11 @@ void OLED_Init()
   OLED_SendCmd(0xAF); /*开启显示 display ON*/
 
   oled_in_init = 0;
-  /* 用一次地址探测给出真实在线状态：芯片不在就别让主循环每帧白等 32 次超时。
-     这一步同时也把"初始化有没有成功"变成可观测的 —— 会通过串口 DIAG 帧上报。 */
-  oled_online     = (HAL_I2C_IsDeviceReady(&hi2c1, OLED_ADDRESS, 2, 30) == HAL_OK) ? 1 : 0;
+  /* 在线状态不在这里定：只由 OLED_Send() 里"真正发一条数据"的成败来翻转。
+     原先这里用 HAL_I2C_IsDeviceReady 一步定生死，只要探测这一下没应答
+     （SSD1306 刚上电、电荷泵还没稳的时候偶尔会漏应答），后面所有
+     OLED_ShowFrame() 就被"离线保护"整片挡掉 —— 表现就是屏幕亮着、
+     画面定格在初始化那一帧，串口 DIAG 还一直报 OLED 离线。 */
   oled_probe_tick = HAL_GetTick();
 }
 

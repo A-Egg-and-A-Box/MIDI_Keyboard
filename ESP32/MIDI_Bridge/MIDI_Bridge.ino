@@ -104,6 +104,10 @@ static const char *STA_PASS = "";
 WebServer        http(HTTP_PORT);
 WebSocketsServer ws(WS_PORT);
 
+/* 曲库与播放器：FAT 分区存 .mid，解析成事件表，按毫秒把 NOTE 帧喂给 STM32。
+   以前这套活在 STM32 里（6KB Flash + 20ms 定时器 + 录制向导），现在搬过来了。 */
+#include "midi_player.h"
+
 /* ===========================================================================
  *  3. 状态灯
  *    红   = 热点模式，等待连接
@@ -174,6 +178,51 @@ static void uartPump(void)
             uplinkFlush();
         }
     }
+}
+
+/* ===========================================================================
+ *  4.5 组帧：播放器要主动往 STM32 发 NOTE / CH_PROG / PLAYER / PANIC
+ *
+ *  网页发下来的帧是"整条透传"的（JS 自己组好），而播放器在 C++ 这边，
+ *  就得自己算一遍 CRC8、自己拼帧头。参数必须和 STM32 的 link.h 一模一样：
+ *    A5 5A | VER=01 | TYPE | SEQ | LEN | PAYLOAD | CRC8(poly 0x07, init 0x00)
+ * =========================================================================== */
+
+static uint8_t txSeq = 0;
+
+static uint8_t crc8Upd(uint8_t crc, uint8_t dat)
+{
+    crc ^= dat;
+    for (int i = 0; i < 8; i++) {
+        crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);
+    }
+    return crc;
+}
+
+void plSendFrame(uint8_t type, const uint8_t *p, uint8_t n)
+{
+    if (n > 16) return;
+
+    uint8_t buf[24];
+    uint8_t i = 0;
+    uint8_t c = 0;
+
+    buf[i++] = 0xA5;
+    buf[i++] = 0x5A;
+
+    buf[i++] = 0x01;    c = crc8Upd(c, 0x01);
+    buf[i++] = type;    c = crc8Upd(c, type);
+    buf[i++] = txSeq;   c = crc8Upd(c, txSeq);
+    txSeq++;
+    buf[i++] = n;       c = crc8Upd(c, n);
+
+    for (uint8_t k = 0; k < n; k++) {
+        buf[i++] = p[k];
+        c = crc8Upd(c, p[k]);
+    }
+    buf[i++] = c;
+
+    Serial1.write(buf, i);
 }
 
 /* ===========================================================================
@@ -289,17 +338,25 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
 .btn:active{transform:scale(.97)}
 .btn:disabled{opacity:.35;cursor:not-allowed}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
-/* 面板按键：每个键一格，带自己的说明 */
-.pad{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:8px}
-.pad .btn{display:flex;flex-direction:column;gap:2px;padding:9px 6px;align-items:center}
-.pad .btn b{font-size:12px;font-weight:600}
-.pad .btn s{text-decoration:none;font-size:10px;color:var(--dim);line-height:1.25;
-     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.pad .btn.on{border-color:var(--acc);background:#1f6feb22}
-/* 录制 */
-.rec{display:flex;gap:14px;font-size:12px;color:var(--dim);margin-top:9px;
-     font-variant-numeric:tabular-nums;flex-wrap:wrap}
-.rec b{color:var(--fg);font-weight:600}
+/* 面板按键：删了（没有菜单了） */
+/* 曲库 */
+.np{background:#0f1620;border:1px solid var(--line);border-radius:9px;padding:11px;margin-bottom:11px}
+.nptop{display:flex;align-items:baseline;gap:8px;font-size:12px}
+#npName{font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#npTime{margin-left:auto;color:var(--dim);font-variant-numeric:tabular-nums;flex:none}
+.songs{margin-top:4px;max-height:320px;overflow-y:auto}
+.song{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:8px;
+      border:1px solid transparent;cursor:pointer;transition:.12s}
+.song:hover{background:#1c2230;border-color:var(--line)}
+.song.on{background:#1f6feb22;border-color:var(--acc)}
+.song .nm{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.song .sz{font-size:10px;color:var(--dim);flex:none;font-variant-numeric:tabular-nums}
+.song .del{background:none;border:none;color:#6e7681;font-size:15px;line-height:1;
+      cursor:pointer;padding:2px 4px;flex:none}
+.song .del:hover{color:var(--bad)}
+.empty{font-size:12px;color:var(--dim);padding:14px 4px;text-align:center}
+.btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+.btn.primary:hover{background:#388bfd;color:#fff}
 /* 日志 */
 #logtxt{background:#010409;border-radius:7px;padding:9px;height:165px;overflow-y:auto;
      font:11px/1.7 ui-monospace,Consolas,monospace;color:#8b949e;white-space:pre-wrap;
@@ -375,20 +432,27 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
   </div>
 
   <div class="card">
-    <h2>面板按键<em>等于板上的 K1~K5</em></h2>
-    <div class="pad" id="pad"></div>
-    <div class="tip" id="padTip">按当前界面自动决定哪几个键有效。</div>
-  </div>
-
-  <div class="card" id="recCard" style="display:none">
-    <h2>录制<em>对应 OLED 录制页</em></h2>
-    <div class="bar"><i id="recBar"></i></div>
-    <div class="rec">
-      <span>已录 <b id="recUsed">0</b> B</span>
-      <span>剩余 <b id="recLeft">6000</b> B</span>
-      <span>时长 <b id="recTime">00:00.00</b></span>
-      <span id="recState"></span>
+    <h2>曲库<em id="fsInfo">读取中…</em></h2>
+    <div class="btns" style="margin-bottom:11px">
+      <button class="btn primary" id="bUp" onclick="document.getElementById('fileIn').click()">上传 .mid</button>
+      <button class="btn" onclick="loadSongs()">刷新</button>
+      <input type="file" id="fileIn" accept=".mid,.midi" multiple style="display:none">
     </div>
+
+    <div class="np" id="np">
+      <div class="nptop">
+        <span id="npName">未在播放</span>
+        <span id="npTime">--:-- / --:--</span>
+      </div>
+      <div class="bar"><i id="npBar"></i></div>
+      <div class="btns" style="margin-top:10px">
+        <button class="btn" id="bPP" onclick="togglePause()" disabled>暂停</button>
+        <button class="btn" onclick="songCtl('stop')" disabled id="bStop">停止</button>
+      </div>
+    </div>
+
+    <div class="songs" id="songs"></div>
+    <div class="tip" id="songTip">曲子存在 ESP32 的 9MB Flash 里，断电不丢。点列表里的曲子直接播放，播放时可以同时弹琴。</div>
   </div>
 
   <div class="card">
@@ -409,11 +473,11 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
         <li>右上角三个灯全绿才算通：<b>WiFi</b>=热点连上，<b>连接</b>=WebSocket 通了，<b>STM32</b>=两秒内收到过主板数据。</li>
         <li>板上要单独供电（Type-C），跟 STM32 只共地。从 Blue Pill 取电会掉压重启。</li>
       </ul>
-      <b>2. 选工作模式</b>
+      <b>2. 上电就能弹</b>
       <ul>
-        <li>板上 3×5 键盘的<b>第一行从左到右就是 K1~K5</b>，K5 在最右边。</li>
-        <li><span class="kbd">K1</span> 仅录制　<span class="kbd">K2</span> 录制+回放　<span class="kbd">K3</span> 仅弹奏　<span class="kbd">K4</span> 弹奏+回放</li>
-        <li>不想去按板子，就在下面「面板按键」里点，效果完全一样。</li>
+        <li>录制/回放那一套已经删掉了，<b>不再需要按 K1~K4 选模式</b>，通电直接进弹奏。</li>
+        <li>板上 3×5 键盘的第一行和其余两行现在都是琴键，没有"菜单键"了。</li>
+        <li>手机上点下面的琴键，和手按板子完全等价，可以一起用。</li>
       </ul>
       <b>3. 音名为什么和板子对得上</b>
       <ul>
@@ -427,16 +491,18 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
         <li>板上：<b>按下</b>编码器切档位（光标会在行间跳），<b>转</b>编码器改数值。网页拖滑块是等价的，改完立刻回读真值。</li>
         <li>音量不在旋钮里，是固定下发 125，网页这根滑块可以直接改。</li>
       </ul>
-      <b>5. 录音与回放</b>
+      <b>5. 放曲子（曲库）</b>
       <ul>
-        <li>进录制向导：选通道（K1~K4）→ 确认（K5）→ 调参数 → <span class="kbd">K5</span> 开录。</li>
-        <li>录制中<b>板上编码器 1 是退出</b>、编码器 2 是暂停/继续，然后再按 K1/K5 决定存不存 Flash。这一段网页没法代劳，得用手。</li>
-        <li>选回放通道时 K1~K4 是<b>勾选/取消</b>（可以多选，实现多声部叠加），K5 下一步。</li>
-        <li>检测到选录制通道界面时，<b>多了一个 K5 返回</b>，按下去就退回选模式，不用重启板子。</li>
+        <li>点「上传 .mid」选文件，手机里的 MIDI 会直接存进 ESP32 的 9MB Flash，<b>断电不丢</b>。可以一次选多首。</li>
+        <li>点列表里的曲名就开始放。放在 ESP32 上跑，<b>手机锁屏、退出网页都不影响</b>，只要板子还通着电。</li>
+        <li>放的时候照样能弹琴：曲子走 MIDI 通道 1~15，你手上那 15 个键走通道 0，互不打架。</li>
+        <li>.mid 里的乐器切换（Program Change）会一起还原，所以一首曲子能同时有小提琴和鼓。</li>
+        <li>放不了通常是文件不是标准 MIDI（比如 .midi 但内容是别的格式），日志里会写「解析失败」。</li>
       </ul>
       <b>6. 卡住了怎么办</b>
       <ul>
-        <li>网页显示"待机"或 K 键全是灰的：STM32 还没上报界面，按一下「握手 HELLO」。</li>
+        <li>网页一直显示「待机」：STM32 还没上报界面，按一下「握手 HELLO」；还不行就查接线和共地。</li>
+        <li>曲库上方写「文件系统未挂载」：烧录时分区方案没选 <code>3MB APP / 9MB FATFS</code>，重选再烧一次。</li>
         <li>日志里全是 <code>CRC 错</code>：多半是波特率或接线问题，检查 PB10→GPIO17、PB11←GPIO18 有没有交叉、有没有共地。</li>
       </ul>
     </div>
@@ -450,8 +516,8 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
 const SOF1 = 0xA5, SOF2 = 0x5A, VER = 0x01;
 const T = {
   0x01:'MIDI_RAW', 0x02:'NOTE', 0x03:'PARAM_SET', 0x04:'PARAM_RPT',
-  0x05:'STATE', 0x06:'TRANSPORT', 0x07:'KEY_NOTE', 0x08:'KEY_EVENT',
-  0x09:'UI_STATE', 0x0B:'HELLO', 0x0C:'DIAG', 0x7F:'ACK'
+  0x05:'STATE', 0x07:'KEY_NOTE', 0x09:'UI_STATE', 0x0A:'PLAYER',
+  0x0B:'HELLO', 0x0C:'DIAG', 0x0D:'CH_PROG', 0x0E:'PANIC', 0x7F:'ACK'
 };
 const P = { INSTRUMENT:0, OCTAVE:1, MAJOR:2, DAMPER:3, MODULATION:4,
             REVERB:5, CHORUS:6, EXPRESSION:7, VOLUME:8 };
@@ -623,19 +689,17 @@ function onFrame(type, pl){
              ' 乐器=' + (INST_NAMES[pIns] || pIns);
       break;
 
-    case 0x05: /* STATE：MODE, REC, TICK, TIME(2B) */
-      if (pl.length >= 6){
-        const t = pl[4] | (pl[5] << 8);
-        updateRecTime(t);
-        desc = '模式=' + modeName(pl[0]) + ' 录制=' + (pl[1] ? '进行中' : '空闲');
-      } else {
-        desc = '模式=' + modeName(pl[0]) + ' 录制=' + (pl[1] ? '进行中' : '空闲');
-      }
+    case 0x05: /* STATE：只剩 MODE 一个字节（录制删了，TICK/TIME 跟着去掉了） */
+      desc = '模式=' + modeName(pl[0]);
       break;
 
-    case 0x09: /* UI_STATE：SCREEN, PAGE, CURSOR, FLAGS, REC_USED(2B) */
+    case 0x09: /* UI_STATE：SCREEN, PAGE, CURSOR, FLAGS */
       updateUiState(pl);
       desc = '界面=' + scrName(pl[0]);
+      break;
+
+    case 0x0A: /* PLAYER：ESP32 自己发的回环，说明 STM32 收到播放状态了 */
+      desc = '播放状态 ' + ['停止','播放中','暂停'][pl[0]] + ' ' + pl[1] + '%';
       break;
 
     case 0x0C: /* DIAG */
@@ -662,94 +726,31 @@ function modeName(m){
  *  界面同步：SCREEN 决定这一屏显示什么、K1~K5 分别是什么
  * ------------------------------------------------------------------------- */
 const SCR = {
-  0:{n:'待机',           k:{},                                              h:'等 STM32 上报界面'},
-  1:{n:'选模式',         k:{1:'仅录制',2:'录制+回放',3:'仅弹奏',4:'弹奏+回放'}, h:'按 K1~K4 选一种工作模式'},
-  2:{n:'选录制通道',     k:{1:'通道1',2:'通道2',3:'通道3',4:'通道4',5:'返回'},  h:'选一个通道用来录音；K5 退回选模式'},
-  3:{n:'确认通道',       k:{1:'重选',5:'就用它'},                             h:'确定拿这个通道录？'},
-  4:{n:'调参数 → 待录',  k:{5:'开始录制'},                                    h:'调好音色/八度/大调/音效后，K5 开始录'},
-  5:{n:'录制中',         k:{},                                              h:'用板上的编码器 1 退出，编码器 2 暂停/继续'},
-  6:{n:'选回放通道',     k:{1:'CH1',2:'CH2',3:'CH3',4:'CH4',5:'下一步'},       h:'点 K1~K4 勾选要回放的通道，K5 下一步'},
-  7:{n:'存档确认',       k:{1:'不保存',5:'保存'},                             h:'这次录音存进 Flash 吗？'},
-  8:{n:'弹奏中',         k:{},                                              h:'按琴键或板上键盘都能弹'}
+  0:{n:'待机',   h:'等 STM32 上报界面…'},
+  8:{n:'弹奏中', h:'按琴键、按板上键盘都能弹'}
 };
 
+/* PAGE/CURSOR 对应 OLED 上闪烁光标停在旋钮的哪一档 */
+const CURSOR_NAME = { 1:['乐器','八度','大调'], 2:['延音','表情','混响','合唱','调制'] };
+
 let curScreen = 0;
-let curPage = 1, curCursor = 0, curFlags = 0, curUsed = 0;
+let curPage = 1, curCursor = 0, curFlags = 0;
 
 function scrName(s){ return (SCR[s] || SCR[0]).n; }
 
-const padEls = {};
-
-function buildPad(){
-  const box = document.getElementById('pad');
-  for (let k = 1; k <= 5; k++){
-    const b = document.createElement('button');
-    b.className = 'btn';
-    b.innerHTML = '<b>K' + k + '</b><s></s>';
-    b.addEventListener('click', function(){ sendKeyEvent(k); });
-    box.appendChild(b);
-    padEls[k] = b;
-  }
-  refreshPad();
-}
-
-/* 每个界面下，无效的键置灰并写明"本界面无定义"，避免按了没反应还以为是坏的 */
-function refreshPad(){
-  const sc = SCR[curScreen] || SCR[0];
-  for (let k = 1; k <= 5; k++){
-    const b = padEls[k];
-    const label = sc.k[k];
-    b.querySelector('s').textContent = label || '本界面无效';
-    b.disabled = !label;
-    b.classList.toggle('on', !!label);
-  }
-}
-
 function updateUiState(pl){
-  curScreen = pl[0];
-  curPage   = pl[1];
-  curCursor = pl[2];
-  curFlags  = pl[3];
-  curUsed   = pl[4] | (pl[5] << 8);
+  curScreen = pl[0] || 0;
+  curPage   = pl[1] || 1;
+  curCursor = pl[2] || 0;
+  curFlags  = pl[3] || 0;
 
   const sc = SCR[curScreen] || SCR[0];
+  const names = CURSOR_NAME[curPage] || [];
+  const cn = names[curCursor] || '';
+
   document.getElementById('scrName').textContent = sc.n;
-  document.getElementById('scrHint').textContent = sc.h;
-
-  /* 顶部进度条：录制中显示缓冲占用，其他界面空着 */
-  const frac = Math.min(1, curUsed / 6000);
-  document.getElementById('scrBar').style.width = (curScreen === 5 ? frac * 100 : 0) + '%';
-
-  refreshPad();
-  updateRecCard();
-}
-
-/* 录制卡片只在录制相关界面出现 */
-function updateRecCard(){
-  const show = (curScreen === 5 || curScreen === 7 || curUsed > 0);
-  document.getElementById('recCard').style.display = show ? '' : 'none';
-  if (!show) return;
-
-  document.getElementById('recUsed').textContent = curUsed;
-  document.getElementById('recLeft').textContent = Math.max(0, 6000 - curUsed);
-  document.getElementById('recBar').style.width = Math.min(100, curUsed / 60) + '%';
-
-  let st = [];
-  if (curFlags & 0x10) st.push('计时中');
-  else st.push('已暂停');
-  if (curFlags & 0x20) st.push('<b style="color:#f85149">缓冲已满</b>');
-  if (curScreen === 5) st.push('录制中');
-  document.getElementById('recState').innerHTML = st.join(' · ');
-}
-
-/* Time 显示格式和 OLED 完全一样：秒 取 time/50，百分秒 取 (time%50)*2 */
-function updateRecTime(t){
-  const sec = Math.floor(t / 50);
-  const cs  = (t % 50) * 2;
-  const mm  = Math.floor(sec / 60);
-  const ss  = sec % 60;
-  document.getElementById('recTime').textContent =
-    String(mm).padStart(2,'0') + ':' + String(ss).padStart(2,'0') + '.' + String(cs).padStart(2,'0');
+  document.getElementById('scrHint').textContent =
+    sc.h + (cn && curScreen === 8 ? '　｜ OLED 光标在 第' + curPage + '页 ' + cn : '');
 }
 
 /* ---------------------------------------------------------------------------
@@ -831,8 +832,14 @@ function connect(){
   ws.onerror = function(){ /* onclose 会跟着来 */ };
 
   ws.onmessage = function(ev){
-    if (ev.data instanceof ArrayBuffer) feed(new Uint8Array(ev.data));
-    else if (ev.data === 'P') { /* 心跳回包 */ }
+    if (ev.data instanceof ArrayBuffer) { feed(new Uint8Array(ev.data)); return; }
+    if (ev.data === 'P') return;                  /* 心跳回包 */
+
+    /* 文本帧是 ESP32 推的曲库状态（播放器在它那边跑，进度只能它说了算） */
+    try {
+      const o = JSON.parse(ev.data);
+      if (o && o.pl) applyPlayer(o.pl);
+    } catch (e) { /* 不是 JSON 就忽略 */ }
   };
 }
 
@@ -858,10 +865,170 @@ function sendKeyNote(idx, vel, on){
   send(build(0x07, [idx, vel, on ? 1 : 0]));
 }
 
-/* 模拟按一下板上的 K1~K5 */
-function sendKeyEvent(k){
-  if (send(build(0x08, [k]))) log('tx', 'KEY_EVENT  K' + k);
+/* ---------------------------------------------------------------------------
+ *  曲库：文件列表 / 上传 / 播放控制
+ *  这几个接口走 HTTP，不占 WebSocket —— 传个几百 KB 的 .mid 时不会把
+ *  实时弹奏的通道堵死。
+ * ------------------------------------------------------------------------- */
+let songList = [];
+let curSong = '';
+let plState = 0;          /* 0=停 1=播 2=暂停 */
+let plTotMs = 0, plPosMs = 0;
+
+function fmtMs(ms){
+  if (!ms || ms < 0) return '--:--';
+  const s = Math.floor(ms / 1000);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
+
+function fmtSize(n){
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' K';
+  return (n / 1048576).toFixed(1) + ' M';
+}
+
+function loadSongs(){
+  fetch('/api/list').then(r => r.json()).then(function(j){
+    if (!j.ok) return;
+    songList = j.files || [];
+
+    document.getElementById('fsInfo').textContent =
+      fmtSize(j.free) + ' 可用' + (j.fs ? '' : '（文件系统未挂载）');
+
+    const box = document.getElementById('songs');
+    box.innerHTML = '';
+
+    if (songList.length === 0){
+      box.innerHTML = '<div class="empty">曲库是空的，点上面的「上传 .mid」放几首进来</div>';
+      return;
+    }
+
+    songList.forEach(function(f){
+      const d = document.createElement('div');
+      d.className = 'song' + (f.n === curSong ? ' on' : '');
+
+      const nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = f.n.replace(/\.(mid|midi)$/i, '');
+
+      const sz = document.createElement('span');
+      sz.className = 'sz';
+      sz.textContent = fmtSize(f.s);
+
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.textContent = '×';
+      del.title = '删除';
+      del.addEventListener('click', function(e){
+        e.stopPropagation();
+        if (!confirm('删掉《' + f.n + '》？')) return;
+        post('/api/del?n=' + encodeURIComponent(f.n)).then(loadSongs);
+      });
+
+      d.addEventListener('click', function(){ playSong(f.n); });
+
+      d.appendChild(nm); d.appendChild(sz); d.appendChild(del);
+      box.appendChild(d);
+    });
+  }).catch(function(e){ log('er', '读取曲库失败：' + e); });
+}
+
+function post(url){
+  return fetch(url, { method: 'POST' }).then(r => r.json());
+}
+
+function playSong(name){
+  log('tx', '播放 《' + name + '》…');
+  post('/api/play?n=' + encodeURIComponent(name)).then(function(j){
+    if (!j.ok){ log('er', '播放失败：' + (j.e || '未知')); return; }
+    curSong = j.n;
+    plTotMs = j.ms;
+    plPosMs = 0;
+    plState = 1;
+    log('rx', '开始播放，' + j.evt + ' 个事件 / ' + fmtMs(j.ms));
+    refreshNp();
+    loadSongs();
+  }).catch(function(e){ log('er', '播放请求失败：' + e); });
+}
+
+function songCtl(a){
+  post('/api/ctl?a=' + a).then(function(){
+    if (a === 'stop'){ plState = 0; plPosMs = 0; refreshNp(); }
+  });
+}
+
+function togglePause(){
+  if (plState === 1) songCtl('pause');
+  else if (plState === 2) songCtl('resume');
+}
+
+/* ESP32 那边在放什么、放到哪，全部以它推送的为准 */
+function applyPlayer(p){
+  plState  = p.s;
+  plPosMs  = p.ms || 0;
+  plTotMs  = p.tot || 0;
+  if (p.n && p.n !== curSong){ curSong = p.n; loadSongs(); }
+  refreshNp();
+}
+
+function refreshNp(){
+  const nm = document.getElementById('npName');
+  const tm = document.getElementById('npTime');
+  const br = document.getElementById('npBar');
+  const pp = document.getElementById('bPP');
+  const st = document.getElementById('bStop');
+
+  nm.textContent = curSong ? curSong.replace(/\.(mid|midi)$/i, '') : '未在播放';
+  tm.textContent = fmtMs(plState ? plPosMs : 0) + ' / ' + fmtMs(plTotMs);
+
+  const pct = plTotMs > 0 ? Math.min(100, (plState ? plPosMs : 0) * 100 / plTotMs) : 0;
+  br.style.width = pct + '%';
+
+  pp.disabled = (plState === 0);
+  st.disabled = (plState === 0);
+  pp.textContent = (plState === 2) ? '继续' : '暂停';
+
+  document.querySelectorAll('.song').forEach(function(el){
+    const t = el.querySelector('.nm').textContent;
+    el.classList.toggle('on', curSong && t === curSong.replace(/\.(mid|midi)$/i, ''));
+  });
+}
+
+/* 上传：FormData 走 multipart，ESP32 那边边收边写 Flash */
+document.getElementById('fileIn').addEventListener('change', function(){
+  const files = Array.from(this.files || []);
+  if (files.length === 0) return;
+
+  let i = 0;
+  const btn = document.getElementById('bUp');
+
+  function next(){
+    if (i >= files.length){
+      btn.textContent = '上传 .mid';
+      btn.disabled = false;
+      document.getElementById('fileIn').value = '';
+      loadSongs();
+      return;
+    }
+
+    const f = files[i++];
+    btn.disabled = true;
+    btn.textContent = '传 ' + i + '/' + files.length + '…';
+
+    const fd = new FormData();
+    fd.append('f', f, f.name);
+
+    fetch('/api/upload', { method: 'POST', body: fd })
+      .then(r => r.json())
+      .then(function(j){
+        log(j.ok ? 'rx' : 'er', (j.ok ? '已存 ' : '失败 ') + (j.n || f.name));
+        next();
+      })
+      .catch(function(e){ log('er', '上传失败：' + e); next(); });
+  }
+
+  next();
+});
 
 /* ---------------------------------------------------------------------------
  *  UI 绑定
@@ -909,9 +1076,9 @@ window.addEventListener('beforeunload', function(){
 });
 
 buildKeys();
-buildPad();
 syncParams();
 connect();
+loadSongs();
 log('tx', '页面已加载，正在连接 WebSocket…');
 </script>
 </body>
@@ -993,6 +1160,9 @@ void setup(void)
         http.send(200, "application/json", j);
     });
 
+    /* ---- 4.1 曲库：挂 FAT、注册 /api/list|play|ctl|del|upload ---- */
+    plBegin(&http, &ws);
+
     http.onNotFound([]() {
         http.send(404, "text/plain", "not found");
     });
@@ -1016,4 +1186,5 @@ void loop(void)
     http.handleClient();
     ws.loop();
     uartPump();
+    playerPump();          /* 曲库播放的时间调度，误差 1~3ms */
 }

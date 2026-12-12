@@ -34,7 +34,6 @@
 #include "keyboard.h"
 #include "MIDI.h"
 #include "MODE.h"
-#include "MENU.h"
 #include "delay.h"
 #include "link.h"
 
@@ -114,7 +113,9 @@ int main(void)
   DWT_Init();                             // 初始化 DWT
   APP_Init();                             //初始化
   Link_Init();                            // 启动与 ESP32 的串口链路(必须在 MX_USART3_UART_Init 之后)
-  Mode_Chosen();                          // 阻塞选模式，放最后，这样选模式时链路已经在收发了
+  Mode_Play_Init();
+  /* 上电即进弹奏模式，不再有"按 K1~K4 选模式"这一步 —— 录制/回放删掉以后
+     只剩一个模式，选它没有意义，还多一个"按错了卡住"的机会。 */
 
   /* USER CODE END 2 */
 
@@ -122,34 +123,13 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  if (CurrMode == NextMode)     //CurrMode和NextMode相同，表示模式没有切换
-	  {
-		  switch(CurrMode)          //根据CurrMode的值，执行对应模式的Loop函数
-		  {
-		  case MODE_RECORD_ONLY: Mode11_Loop(); break;
-		  case MODE_RECORD_REPLAY: Mode12_Loop(); break;
-		  case MODE_PLAY_ONLY: Mode21_Loop(); break;
-		  case MODE_PLAY_REPLAY: Mode22_Loop(); break;
-		  }
-	  }
-	  else                         //CurrMode和NextMode不相同，表示当前处于模式切换的瞬间
-	  {
-		  CurrMode = NextMode;
-
-		  switch(NextMode)         //模式切换后，执行一遍切换后模式的Init函数，用于初始化
-		  {
-		  case MODE_RECORD_ONLY: Mode11_Init(); break;
-		  case MODE_RECORD_REPLAY: Mode12_Init(); break;
-		  case MODE_PLAY_ONLY: Mode21_Init(); break;
-		  case MODE_PLAY_REPLAY: Mode22_Init(); break;
-		  }
-	  }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  /* 每圈跑一次链路任务：从 ESP32 收命令、顺带把状态推回去。
-	     主循环一圈约 4ms（扫一次键 + 刷一页屏），所以网络命令的响应也在 4ms 量级。*/
+	  /* 每圈跑一次链路任务：从 ESP32 收命令（网页弹奏 / 曲库播放的音符都从这里进来），
+	     顺带把状态推回去。一圈约 4ms（扫一次键 + 刷一页屏），网络命令的响应也是 4ms 量级。*/
 	  Link_Poll();
+	  Mode_Play_Loop();
   }
   /* USER CODE END 3 */
 }

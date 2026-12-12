@@ -1,6 +1,4 @@
 #include "MIDI.h"
-#include "RECORD.h"
-#include "MODE.h"
 
 
 MIDI_Parameters* MIDI_Param;                          //MIDI通道参数句柄
@@ -12,7 +10,7 @@ const char Major_scale[15] = {
         24
 };
 
-uint8_t active_page = 1;   //当前显示哪个旋钮的参数页(旋钮回调写,UI层MENU.c只读)
+uint8_t active_page = 1;   //当前显示哪个旋钮的参数页(旋钮回调写,MODE.c 只读)
 
 //默认使用VS1053的MIDI合成器的的通道0
 MIDI_Parameters Channel0_MIDI_param = {
@@ -62,16 +60,6 @@ void onKnob1Forward(){
 		if (MIDI_Param->Major_Index > 11){
 			MIDI_Param->Major_Index = 0;
 		}
-	}
-	else if (Knob1_settingstate == replay_paused)
-	{
-		//顺时针旋转只能开始回放或录制进度
-		HAL_TIM_Base_Start_IT(&htim1);
-	}
-	else if (Knob1_settingstate == restart_replay)
-	{
-		//顺时针旋转什么事都不发生
-		;
 	}
 }
 
@@ -142,16 +130,6 @@ void onKnob1Backward(){
 			MIDI_Param->Major_Index = 11;
 		}
 	}
-	else if (Knob1_settingstate == replay_paused)
-	{
-		//逆时针旋转只能暂停回放或录制进度
-		HAL_TIM_Base_Stop_IT(&htim1);
-	}
-	else if (Knob1_settingstate == restart_replay)
-	{
-		//逆时针旋转重置回放或录制进度
-		Replay_Init();
-	}
 }
 
 //编码器E2逆时针旋转的处理函数
@@ -204,13 +182,7 @@ void onKnob1Pressed(void){
 		 return;
 	}
     Knob1_settingstate++;
-    if (CurrMode == MODE_RECORD_ONLY || CurrMode == MODE_RECORD_REPLAY || CurrMode == MODE_PLAY_REPLAY)
-    {
-        if (Knob1_settingstate > 4){
-        	Knob1_settingstate = 0;
-        }
-    }
-    else if (Knob1_settingstate > 2)
+    if (Knob1_settingstate > 2)
     {
         Knob1_settingstate = 0;
     }
