@@ -157,15 +157,81 @@ void VS1053_Audio_Exit(VS1053_HandleTypeDef *hvs){
 
 /* 往 SDI 口连续写一段码流。
    和 MIDI 的区别：MIDI 每个字节前要垫一个 0x00，MP3 是纯数据直接灌。
-   每 32 字节等一次 DREQ，避免把芯片内部的流缓冲冲爆。 */
+   每 32 字节等一次 DREQ，避免把芯片内部的流缓冲冲爆。
+   注意：DREQ 超时就别再写了。硬灌进满缓冲只会让芯片内部的
+   帧同步彻底乱掉，之后它干脆停止解码、DREQ 一直低，
+   越写越死。宁可丢这一块。 */
 void VS1053_SendData(VS1053_HandleTypeDef *hvs, const uint8_t *buf, uint16_t len){
 	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_RESET);
 	while (len){
 		uint16_t chunk = (len > 32) ? 32 : len;
-		VS1053_WaitForDREQ(hvs);
+		if (VS1053_WaitForDREQ(hvs)) break;
 		HAL_SPI_Transmit(hvs->hspi, (uint8_t *)buf, chunk, 100);
 		buf += chunk;
 		len -= chunk;
+	}
+	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_SET);
+}
+
+/* ============================================================================
+ *  MP3 码流环形缓冲
+ *
+ *  为什么要这一层：
+ *    原来收到 AUDIO 帧就当场往 VS1053 灌，灌的时候要一次次等 DREQ。
+ *    一旦芯片缓冲满（解码跟不上、或者前面丢过字节导致它停止解码），
+ *    一块 240 字节最坏要等 7.5 × 100ms = 750ms。
+ *    这 750ms 里主循环完全停摆：DMA 接收环只有 22ms 的余量，
+ *    溢出之后丢字节、CRC 失败、整帧被扔掉、码流又缺一块，
+ *    芯片更解不出来 —— 自己把自己越锁越死。
+ *    拆成"收进 ring"和"按需喂出"两件事，主循环就再也不会被卡住。
+ * ========================================================================= */
+#define AUD_RING   4096                     /* 必须是 2 的幂 */
+static uint8_t  aud_buf[AUD_RING];
+static uint16_t aud_head = 0, aud_tail = 0; /* head=写入位置，tail=读出位置 */
+
+static uint16_t aud_used(void)
+{
+	return (uint16_t)((aud_head - aud_tail) & (AUD_RING - 1));
+}
+
+uint16_t VS1053_Audio_Free(void)
+{
+	return (uint16_t)(AUD_RING - 1 - aud_used());
+}
+
+void VS1053_Audio_Clear(void)
+{
+	aud_head = 0;
+	aud_tail = 0;
+}
+
+void VS1053_Audio_Push(const uint8_t *buf, uint16_t len)
+{
+	while (len--){
+		aud_buf[aud_head] = *buf++;
+		aud_head = (uint16_t)((aud_head + 1) & (AUD_RING - 1));
+	}
+}
+
+/* 主循环每圈调一次。一次最多喂 8×32=256 字节，
+   DREQ 一低立刻撒手，把时间还给链路和键盘。 */
+void VS1053_Audio_Pump(VS1053_HandleTypeDef *hvs)
+{
+	uint8_t budget = 8;
+
+	if (aud_head == aud_tail) return;
+
+	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_RESET);
+	while (budget-- && aud_head != aud_tail){
+		if (HAL_GPIO_ReadPin(hvs->dreq_port, hvs->dreq_pin) == GPIO_PIN_RESET) break;
+
+		uint8_t chunk[32];
+		uint8_t k = 0;
+		while (k < 32 && aud_head != aud_tail){
+			chunk[k++] = aud_buf[aud_tail];
+			aud_tail = (uint16_t)((aud_tail + 1) & (AUD_RING - 1));
+		}
+		HAL_SPI_Transmit(hvs->hspi, chunk, k, 100);
 	}
 	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_SET);
 }

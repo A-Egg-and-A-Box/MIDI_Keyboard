@@ -49,7 +49,10 @@ static uint8_t nePlay = 0;             /* 0=空闲 1=等CTL应答 2=发数据 5=
 static uint8_t neInflight = 0;         /* 已经发出、还没等到 ACK 的块数 */
 static uint32_t neTotal = 0, neSent = 0, neLastAct = 0;
 static volatile uint8_t neAudioAck = 0;   /* 收到几个块 ACK，用计数而不是标志 */
+static volatile uint8_t neAudioNak = 0;   /* STM32 回 0 表示这块没收下，要重发 */
 static volatile uint8_t neCtlAck   = 0;
+static uint16_t neLastTake = 0;           /* 上一块多长，nak 时按它回滚 */
+static uint8_t  neNakTotal = 0;           /* 连续 nak 的保护，别无限重发同一块 */
 
 /* 一次从 FAT 读 4 块（960 字节）放到 RAM。
    ESP32 的 FAT 和 WiFi 栈共用同一片 SPI Flash，WiFi 收发的时候
@@ -84,7 +87,9 @@ static void neFeedAck(uint8_t c)
     case 5: neAckSt = (c >= 1) ? 6 : 0; break;   /* LEN，至少要 1 字节载荷 */
     case 6:                                  /* 载荷第 1 字节 */
         if (neAckType == NE_T_AUDIO_ACK) {
-            if (neAudioAck < 200) neAudioAck++;
+            /* 载荷就是 STM32 那边的接收结果：1=收进 ring 了，0=ring 满了没收 */
+            if (c) { if (neAudioAck < 200) neAudioAck++; }
+            else   { if (neAudioNak < 200) neAudioNak++; }
         } else {
             neCtlAck = 1;
         }
@@ -140,6 +145,8 @@ static void neMp3Stop(void)
     nePlay = 0;
     neInflight = 0;
     neAudioAck = 0;
+    neAudioNak = 0;
+    neNakTotal = 0;
     neSent = 0;
     neTotal = 0;
 }
@@ -162,6 +169,9 @@ static void neMp3Start(const String &name)
     plSendFrame(NE_T_AUDIO_CTL, &on, 1);
     neCtlAck = 0;
     neAudioAck = 0;
+    neAudioNak = 0;
+    neNakTotal = 0;
+    neLastTake = 0;
     neInflight = 0;
     nePlay = 1;
     neLastAct = millis();
@@ -189,6 +199,7 @@ static int neMp3Chunk(void)
     plSendFrame(NE_T_AUDIO, neCache + neCachePos, take);
     neCachePos += take;
     neSent  += take;
+    neLastTake = take;
     neInflight++;
     neLastAct = millis();
     return 1;
@@ -202,7 +213,28 @@ static void neMp3Loop(void)
     while (neAudioAck > 0) {
         neAudioAck--;
         if (neInflight) neInflight--;
+        neNakTotal = 0;                 /* 有进账就把 nak 计数清掉，只防"连续" */
         neLastAct = millis();
+    }
+
+    /* STM32 回 0：ring 满了，这块没吃下。退回去等下一圈重发。
+       连续 30 次都吃不下去说明对面卡死了，别无限循环。 */
+    while (neAudioNak > 0) {
+        neAudioNak--;
+        if (neInflight) neInflight--;
+        if (neCachePos >= neLastTake) {
+            neCachePos -= neLastTake;
+            if (neSent >= neLastTake) neSent -= neLastTake;
+        }
+        neLastAct = millis();
+        if (++neNakTotal > 30) {
+            uint8_t off = 0;
+            plSendFrame(NE_T_AUDIO_CTL, &off, 1);
+            if (neFile) neFile.close();
+            nePlay = 0;
+            neInflight = 0;
+            return;
+        }
     }
 
     /* 6 秒没有任何进展就强行收场，避免卡死时琴永远弹不响 */

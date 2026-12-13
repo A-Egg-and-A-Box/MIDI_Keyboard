@@ -76,11 +76,13 @@ static void link_audio_switch(uint8_t on)
 {
 	if (on && !audio_mode)
 	{
+		VS1053_Audio_Clear();              /* 上一首的残渣不能带进新解码器 */
 		VS1053_Audio_Enter(&hvs1053);
 		audio_mode = 1;
 	}
 	else if (!on && audio_mode)
 	{
+		VS1053_Audio_Clear();
 		VS1053_Audio_Exit(&hvs1053);
 		audio_mode = 0;
 		if (MIDI_Param != 0)
@@ -386,19 +388,26 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		break;
 
 	case LINK_T_AUDIO:
-		/* 一块 MP3 码流，直接灌进 VS1053 的 SDI */
+		/* 一块 MP3 码流：只往 ring 里拷，不在这里碰 VS1053。
+		   拷完立刻 ACK，ESP32 就能按自己的节奏继续推；
+		   真正喂芯片是主循环里的 VS1053_Audio_Pump 按 DREQ 走的。 */
 		if (len > 0)
 		{
 			if (!audio_mode)
 			{
 				link_audio_switch(1);
 			}
-			VS1053_SendData(&hvs1053, pay, len);
+			if (VS1053_Audio_Free() >= len)
+			{
+				VS1053_Audio_Push(pay, len);
+				ack[0] = 1;
+			}
+			else
+			{
+				ack[0] = 0;                /* ring 满了，让 ESP32 缓一拍 */
+			}
 			last_audio_tick = HAL_GetTick();
 		}
-		/* 流控：每块回一个"可以继续"，ESP32 收到才发下一块。
-		   921600 下这一来一回约 3ms，250 字节/块 ≈ 60KB/s，够 320kbps。 */
-		ack[0] = 1;
 		link_send(LINK_T_AUDIO_ACK, ack, 1);
 		break;
 

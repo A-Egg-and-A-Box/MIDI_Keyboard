@@ -22,6 +22,17 @@ void VS1053_Audio_Enter(VS1053_HandleTypeDef *hvs);   /* 复位、不加载 MIDI
 void VS1053_Audio_Exit(VS1053_HandleTypeDef *hvs);    /* 重新加载 MIDI 补丁 */
 void VS1053_SendData(VS1053_HandleTypeDef *hvs, const uint8_t *buf, uint16_t len);
 
+/* MP3 码流环形缓冲：收和喂解耦。
+   原来是在帧处理里直接往 SDI 灌，灌的时候要等 DREQ，一块 240 字节
+   最坏卡 7.5×100ms；主循环一停，DMA 接收环（22ms）就溢出丢字节，
+   帧被 CRC 扔掉，码流缺一大块，VS1053 失去同步后干脆不解码，
+   DREQ 一直低，越等越卡——整条链就是这么崩的。
+   现在收帧只往 ring 里拷（微秒级），主循环再按 DREQ 的节奏一点点喂。 */
+uint16_t VS1053_Audio_Free(void);                              /* ring 还能塞多少字节 */
+void     VS1053_Audio_Push(const uint8_t *buf, uint16_t len);  /* 收帧时拷进 ring */
+void     VS1053_Audio_Clear(void);                             /* 进出解码模式时清空 */
+void     VS1053_Audio_Pump(VS1053_HandleTypeDef *hvs);         /* 主循环每圈喂一点 */
+
 /*
  * 参考音名表，当前未启用
  * 音高和MIDI编号的对应如下,其中(C_1)表示(C-1),(D_1)表示(D-1),以此类推。
