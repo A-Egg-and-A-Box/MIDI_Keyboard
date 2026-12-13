@@ -693,6 +693,17 @@ void Link_SendUiState(void)
 	link_send(LINK_T_UI_STATE, buf, 4);
 }
 
+/* 板载键上行：把"第几格、力度、按下/抬起"发给网页。
+   复用 0x07 类型，和网页下行发声同一帧格式，ESP32 透传不辨方向。 */
+void Link_SendKeyNote(uint8_t idx, uint8_t vel, uint8_t on)
+{
+	uint8_t buf[3];
+	buf[0] = idx;
+	buf[1] = vel;
+	buf[2] = on ? 1 : 0;
+	link_send(LINK_T_KEY_NOTE, buf, 3);
+}
+
 /**
  * @brief 物理链路是否活着
  * @return 1 = 最近 3 秒内收到过合法帧；0 = 没收到

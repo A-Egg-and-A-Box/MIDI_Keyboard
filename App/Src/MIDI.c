@@ -354,6 +354,8 @@ void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState k
 					VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, 100);
 					MIDI_LastNote = (uint8_t)note;                          //给 OLED 显示用
 				}
+				/* 上行给网页：游戏按"第几格"判定，不依赖音域是否合法，所以无条件发 */
+				Link_SendKeyNote((uint8_t)((i * 5) + j), 100, 1);
 			}
 			else if (keyboard[i][j] == Unpressed && lastkeyboard[i][j] == Pressed)
 			{
@@ -366,6 +368,7 @@ void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState k
 						MIDI_LastNote = 0xFF;
 					}
 				}
+				Link_SendKeyNote((uint8_t)((i * 5) + j), 0, 0);
 			}
 			lastkeyboard[i][j] = keyboard[i][j];
 		}

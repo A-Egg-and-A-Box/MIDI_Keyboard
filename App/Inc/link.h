@@ -114,6 +114,12 @@ void Link_SendDiag(void);
 /* 上报当前界面：SCREEN, PAGE, CURSOR, FLAGS */
 void Link_SendUiState(void);
 
+/* 板载键按下/抬起时上行给网页：IDX(0~14), VEL, ON(1/0)。
+   网页收到后走和"网页琴键"完全相同的判定，游戏因此能识别硬件键盘。
+   0x07 这一帧原本是网页下行发声，这里复用同一类型做上行，
+   ESP32 只做字节透传、不区分方向，互不干扰。 */
+void Link_SendKeyNote(uint8_t idx, uint8_t vel, uint8_t on);
+
 /* 记录当前界面编号，网页据此判断板子处于什么状态 */
 void    UI_SetScreen(uint8_t screen);
 uint8_t UI_GetScreen(void);

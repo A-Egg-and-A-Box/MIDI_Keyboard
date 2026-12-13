@@ -213,6 +213,11 @@ input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;bac
 /* ---------- 游戏 ---------- */
 .gamebar{display:flex;align-items:center;gap:10px;margin-bottom:11px;flex-wrap:wrap}
 .score{display:flex;gap:14px;font-variant-numeric:tabular-nums}
+.listen-card{padding:11px 15px}
+.listen{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--dim)}
+.lk-tag{flex:none;font-size:11px;letter-spacing:1px;color:#04241f;background:linear-gradient(135deg,var(--acc),#5eead4);
+  padding:3px 9px;border-radius:999px;font-weight:700}
+#lastKey{font-variant-numeric:tabular-nums;transition:color .15s}
 .score span{font-size:11px;color:var(--dim2)}
 .score b{font-size:19px;color:#a7f3e4}
 #tilesWrap{position:relative;border-radius:14px;overflow:hidden;background:#080b10;border:1px solid var(--line)}
@@ -375,6 +380,11 @@ details li{margin:5px 0}
 
 <!-- ============ 游戏 ============ -->
 <div class="pane" id="pane-game">
+
+  <div class="card listen-card">
+    <div class="listen"><span class="lk-tag">按键监听</span>
+    <span id="lastKey">还没收到按键 —— 试试板载键 / 电脑 1~0 / 触屏琴键</span></div>
+  </div>
 
   <div class="card">
     <h2>钢琴块<em>键盘 / 触屏都能玩</em></h2>
@@ -1081,22 +1091,28 @@ function tilesKey(col, on){
  *  游戏 2：音高反应
  * ======================================================================= */
 const GP={ run:false, score:0, streak:0, best:0, target:-1, tEnd:0, tStart:0,
-           limit:3000, raf:0, locked:false };
+           limit:3000, raf:0, locked:false, first:true };
 
 function pitchStart(){
   if(GP.run){ GP.run=false; document.getElementById('bPitch').textContent='开始';
     document.getElementById('pSub').textContent='已结束，点「开始」重来'; return; }
-  GP.run=true; GP.score=0; GP.streak=0; GP.locked=false;
+  GP.run=true; GP.score=0; GP.streak=0; GP.locked=false; GP.first=true;
   document.getElementById('bPitch').textContent='结束';
   document.getElementById('pScore').textContent='0';
   document.getElementById('pStreak').textContent='0';
-  pitchNext();
+  document.getElementById('pTarget').textContent='…';
+  document.getElementById('pSub').textContent='准备…';
+  document.getElementById('pTime').style.width='100%';
+  /* 先给 1.2s 缓冲再出题，避免一上来就 3 秒倒计时把人扣懵 */
+  setTimeout(function(){ if(GP.run) pitchNext(); }, 1200);
   log('sy','音高反应开始');
 }
 
 function pitchNext(){
   if(!GP.run) return;
   GP.target=Math.floor(Math.random()*15);
+  GP.limit = GP.first ? 5000 : 3500;        /* 首题多给，后续正常 */
+  GP.first=false;
   GP.tStart=performance.now(); GP.tEnd=GP.tStart+GP.limit; GP.locked=false;
   const n=noteOf(GP.target);
   document.getElementById('pTarget').textContent=noteName(n);
@@ -1107,6 +1123,7 @@ function pitchNext(){
 
 function pitchLoop(ts){
   if(!GP.run){ GP.raf=0; return; }
+  if(GP.target<0){ GP.raf=requestAnimationFrame(pitchLoop); return; }   /* 准备期不判超时 */
   const left=GP.tEnd-ts;
   document.getElementById('pTime').style.width=Math.max(0,left/GP.limit*100)+'%';
   if(left<=0 && !GP.locked){ pitchJudge(-1); }
@@ -1135,7 +1152,7 @@ function pitchJudge(idx){
 }
 
 function pitchEnd(kind){
-  GP.run=false; GP.raf=0;
+  GP.run=false; GP.raf=0; GP.target=-1;
   document.getElementById('bPitch').textContent='开始';
   document.getElementById('pTarget').textContent = kind==='win'?'通关':'失败';
   document.getElementById('pSub').textContent = kind==='win'
@@ -1144,10 +1161,20 @@ function pitchEnd(kind){
   log(kind==='win'?'rx':'er', kind==='win'?'音高反应通关':'音高反应失败');
 }
 
-/* 统一按键入口：网页琴键和板载键都走这里 */
+/* 统一按键入口：网页琴键、板载键、电脑键盘都走这里 */
 function emitKey(idx,on){
   idx=+idx; on=+on;
   if(!Number.isFinite(idx)||idx<0||idx>14) return;
+
+  /* 按键监听条：任何一路按下都立刻显示，用来判断键盘链路通不通 */
+  const lk=document.getElementById('lastKey');
+  if(lk){
+    lk.textContent = on
+      ? ('第 '+(idx+1)+' 格 · '+noteName(noteOf(idx))+' · 按下')
+      : ('第 '+(idx+1)+' 格 · 抬起');
+    lk.style.color = on ? '#a7f3e4' : '#8a96a8';
+  }
+
   tilesKey(idx%5,on);
   if(on) pitchJudge(idx);
 }
