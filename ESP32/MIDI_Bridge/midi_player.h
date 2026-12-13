@@ -503,7 +503,12 @@ static void playerPump(void)
 
     uint32_t now = millis() - gTick0;
 
-    while (gIdx < gEvtCount && gEvt[gIdx].t <= now) {
+    /* 单次 loop 最多处理 64 个事件。
+       如果某次时钟跳变（暂停恢复、seek、或者上一圈被写 FAT 拖了几百毫秒），
+       now 会一下子越过一大段，不设上限就会在这里连发几千帧，
+       每帧一次 Serial1.write，直接把 loop 卡住，HTTP 请求全部超时。 */
+    uint8_t budget = 64;
+    while (gIdx < gEvtCount && gEvt[gIdx].t <= now && budget--) {
         const PlEvt &e = gEvt[gIdx++];
 
         if (e.k == 2) {

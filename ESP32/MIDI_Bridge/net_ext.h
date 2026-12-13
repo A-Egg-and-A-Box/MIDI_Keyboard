@@ -145,7 +145,19 @@ static void neMp3Chunk(void)
 {
     if (!neFile) { nePlay = 0; return; }
 
-    uint8_t buf[NE_CHUNK];
+    /* 先看 TX 环有没有地方，没地方就先不读文件——
+       读出来再丢会把码流咬掉一块，声音直接爆。反正下一圈还会进来。 */
+    if (Serial1.availableForWrite() < (int)NE_CHUNK + 8) {
+        if ((uint32_t)(millis() - neLastAct) > 5000) {
+            uint8_t off = 0;
+            plSendFrame(NE_T_AUDIO_CTL, &off, 1);
+            neFile.close();
+            nePlay = 0;
+        }
+        return;
+    }
+
+    static uint8_t buf[NE_CHUNK];       /* 240 字节，别每次压栈 */
     int n = neFile.read(buf, NE_CHUNK);
 
     if (n <= 0) {                             /* 文件读完，收尾 */
@@ -248,9 +260,10 @@ static void neApiMp3List(void)
 
     File d = FFat.open(NE_MP3_DIR);
     bool first = true;
+    uint16_t guard = 0;                 /* openNextFile 万一不返回空，别把 loop 挂死 */
     if (d && d.isDirectory()) {
         File f = d.openNextFile();
-        while (f) {
+        while (f && guard++ < 256) {
             if (!f.isDirectory()) {
                 if (!first) j += ',';
                 j += "{\"n\":\"";
@@ -308,7 +321,9 @@ static void neApiMp3File(void)
     }
     File f = FFat.open(p, FILE_READ);
     if (!f) { ne_http->send(500, "text/plain", "open fail"); return; }
-    ne_http->sendHeader("Cache-Control", "max-age=600");
+    /* 这里绝对不能再调 sendHeader：streamFile() 内部会自己发 200 和
+       Content-Length，前面多塞一个头会让响应体前面挂一段空行，
+       手机的 <audio> 拿到畸形响应直接不播。 */
     ne_http->streamFile(f, "audio/mpeg");
     f.close();
 }
@@ -327,6 +342,10 @@ static void neUpHandle(void)
     } else if (up.status == UPLOAD_FILE_WRITE) {
         if (neUpFile) neUpFile.write(up.buf, up.currentSize);
     } else if (up.status == UPLOAD_FILE_END) {
+        if (neUpFile) neUpFile.close();
+    } else if (up.status == UPLOAD_FILE_ABORTED) {
+        /* 手机取消/断线时只会走这里，不会走 END。
+           漏掉这一支的话文件句柄一直挂着，后面再开文件就可能失败。 */
         if (neUpFile) neUpFile.close();
     }
 }

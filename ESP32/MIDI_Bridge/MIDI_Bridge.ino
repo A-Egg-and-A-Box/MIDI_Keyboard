@@ -146,7 +146,10 @@ static void led(uint8_t r, uint8_t g, uint8_t b)
  *    网页上的"参数滑块"就会明显拖尾。
  * =========================================================================== */
 
-#define UP_BUF_SIZE   512
+/* 921600 下每毫秒 92 字节。上传 mp3、写 FAT 这类操作会让 loop 停几十毫秒，
+   512 的缓冲一两下就被冲满，帧被拦腰截断，网页上看到的 STATE 就会断档。
+   收到 2KB 才 flush 一次，代价是 WS 消息可以大一点，但抗抖动强得多。 */
+#define UP_BUF_SIZE   2048
 #define UP_HOLD_MS    3
 
 static uint8_t  upBuf[UP_BUF_SIZE];
@@ -209,8 +212,10 @@ void plSendFrame(uint8_t type, const uint8_t *p, uint8_t n)
 {
     if (n > 250) return;                 /* 帧长上限：6 字节头 + 250 + CRC */
 
-    uint8_t buf[258];
-    uint8_t i = 0;
+    /* 静态：一次 258 字节，放在 loop task 的栈上会和调用方叠起来吃栈，
+       而且这里是被 MP3 码流高频调用的，反复压栈没必要。 */
+    static uint8_t buf[258];
+    uint16_t i = 0;                      /* 257 字节会溢出 uint8_t，必须用 16 位 */
     uint8_t c = 0;
 
     buf[i++] = 0xA5;
@@ -228,6 +233,11 @@ void plSendFrame(uint8_t type, const uint8_t *p, uint8_t n)
     }
     buf[i++] = c;
 
+    /* 这里是唯一可能把 loop 挂死的地方：TX 环写满时 uart_write_bytes 会
+       一直等 STM32 把数据读走。STM32 在喂 VS1053 的时候会连续几百毫秒
+       不碰串口，等下去就是 HTTP 全面超时。
+       空间不够就丢掉这一帧（少一个音符，但 loop 能继续跑）。 */
+    if (Serial1.availableForWrite() < (int)i) return;
     Serial1.write(buf, i);
 }
 
@@ -252,8 +262,12 @@ static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t len)
         break;
 
     case WStype_BIN:
-        /* 核心：原样透传给 STM32，不做任何解释 */
-        if (len > 0) Serial1.write(payload, len);
+        /* 核心：原样透传给 STM32，不做任何解释。
+           同样不能盲写：网页一次发来的可能是一串 512 字节的 MIDI 帧，
+           TX 环装不下就会把 ws.loop() 一起拖死。 */
+        if (len > 0 && Serial1.availableForWrite() >= (int)len) {
+            Serial1.write(payload, len);
+        }
         break;
 
     case WStype_TEXT:
@@ -1329,9 +1343,15 @@ void setup(void)
     Serial.println("  MIDI Keyboard Web Bridge  (ESP32-S3)");
     Serial.println("========================================");
 
-    /* ---- 1. 先把到 STM32 的串口开起来 ---- */
+    /* ---- 1. 先把到 STM32 的串口开起来 ----
+       921600 是每毫秒 92 字节。默认 RX 缓冲只有 256 字节，够跑 2.8ms；
+       只要 loop 转慢一点（写 FAT、发大文件）就会丢字节，上行帧直接断档。
+       缓冲必须在 begin() 之前设，begin() 之后再设不生效。
+       TX 缓冲给到 2KB：uart_write_bytes 在环满时会一直等，环越大越不容易撞上。 */
+    Serial1.setRxBufferSize(4096);
+    Serial1.setTxBufferSize(2048);
     Serial1.begin(LINK_BAUD, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
-    Serial.printf("[UART] %d bps  RX=GPIO%d  TX=GPIO%d\n",
+    Serial.printf("[UART] %d bps  RX=GPIO%d  TX=GPIO%d  RXbuf=4096 TXbuf=2048\n",
                   LINK_BAUD, PIN_UART_RX, PIN_UART_TX);
 
     /* ---- 2. 联网 ---- */
@@ -1423,11 +1443,34 @@ void setup(void)
     Serial.println("========================================");
 }
 
+/* 主循环里任一段超过这个时长就报一行。
+   HTTP 请求全部超时、网页上 STATE 断档，根子都是 loop 被某一段拖住；
+   有这一行就能直接看出是哪一段，不用再猜。 */
+static void loopSlow(const char *tag, uint32_t us)
+{
+    if (us < 100000) return;
+    if (!Serial) return;                /* 没插 USB 就别写，免得反过来阻塞 */
+    Serial.printf("[SLOW] %-6s %lu us\n", tag, (unsigned long)us);
+}
+
 void loop(void)
 {
+    uint32_t tA = micros();
     http.handleClient();
+    uint32_t tB = micros();
     ws.loop();
+    uint32_t tC = micros();
     uartPump();
+    uint32_t tD = micros();
     playerPump();          /* 曲库播放的时间调度，误差 1~3ms */
+    uint32_t tE = micros();
     neLoop();              /* WiFi 重连 + MP3 分块流控 */
+    uint32_t tF = micros();
+
+    loopSlow("http",   tB - tA);
+    loopSlow("ws",     tC - tB);
+    loopSlow("uart",   tD - tC);
+    loopSlow("player", tE - tD);
+    loopSlow("net",    tF - tE);
+    loopSlow("TOTAL",  tF - tA);
 }
