@@ -54,6 +54,13 @@ static volatile uint8_t neCtlAck   = 0;
 static uint16_t neLastTake = 0;           /* 上一块多长，nak 时按它回滚 */
 static uint8_t  neNakTotal = 0;           /* 连续 nak 的保护，别无限重发同一块 */
 
+/* 每块之间的节拍。STM32 那边不再逐块回 ACK 了（回一次就是一次上行广播，
+   一秒上百个小帧会把网页端 TCP 堵死），所以这里得自己按码率控速。
+   打开文件时嗅一帧头，把 kbps 算出来，一块 240 字节要多久就定了。 */
+static uint16_t neBitrate = 128;          /* kbps，默认按 128 走 */
+static uint32_t neNextSend = 0;           /* 下一块最早什么时候发 */
+static uint8_t  neNakBurst = 0;           /* 收到 NAK：退回去 + 歇一下 */
+
 /* 一次从 FAT 读 4 块（960 字节）放到 RAM。
    ESP32 的 FAT 和 WiFi 栈共用同一片 SPI Flash，WiFi 收发的时候
    Flash 访问要排队，单次 read 偶尔会抖到几毫秒。
@@ -151,19 +158,71 @@ static void neMp3Stop(void)
     neTotal = 0;
 }
 
-static void neMp3Start(const String &name)
+/* 打开文件后嗅一帧头，取 bitrate；顺便确认它真的是 MP3。
+   VS1053 只认 MPEG Layer3（外加 WAV/WMA），不认 AAC。
+   拿 AAC 冒充 .mp3 喂进去，芯片会一直找帧头、DREQ 不翻，
+   表现就是"好像能出声、但一秒一顿"。这条检查把这种文件挡在门口。 */
+static uint8_t neProbeBitrate(void)
+{
+    static const uint16_t br1[16] = {0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0};
+    static const uint16_t br2[16] = {0,8,16,24,32,40,48,56,64,80,96,112,128,144,160,0};
+    uint8_t h[10];
+    uint8_t w[512];
+    uint32_t skip = 0;
+    int n, i;
+
+    neBitrate = 128;
+
+    neFile.seek(0);
+    n = neFile.read(h, 10);
+    if (n == 10 && h[0] == 'I' && h[1] == 'D' && h[2] == '3') {
+        skip = 10 + (((uint32_t)h[6] << 21) | ((uint32_t)h[7] << 14) |
+                     ((uint32_t)h[8] << 7) | (uint32_t)h[9]);
+        if (skip > 300000) skip = 0;         /* ID3 离谱就当没有 */
+    }
+
+    neFile.seek(skip);
+    n = neFile.read(w, sizeof(w));
+    if (n <= 4) { neFile.seek(0); return 0; }
+
+    for (i = 0; i + 4 <= n; i++) {
+        if (w[i] != 0xFF || (w[i + 1] & 0xE0) != 0xE0) continue;
+        uint8_t ver = (w[i + 1] >> 3) & 3;
+        uint8_t lay = (w[i + 1] >> 1) & 3;
+        uint8_t bi  = (w[i + 2] >> 4) & 0xF;
+        if (lay != 1 || bi < 1 || bi > 14) continue;    /* 只要 Layer3 */
+        neBitrate = (ver == 3) ? br1[bi] : br2[bi];
+        break;
+    }
+    if (i + 4 > n) { neFile.seek(0); return 0; }        /* 一个有效帧头都没有 */
+
+    neFile.seek(skip);
+    neCacheLen = 0;
+    neCachePos = 0;
+    return 1;
+}
+
+static int neMp3Start(const String &name)
 {
     if (nePlay != 0) neMp3Stop();
 
     String p = String(NE_MP3_DIR) + "/" + name;
     neFile = FFat.open(p.c_str(), FILE_READ);
-    if (!neFile) return;
+    if (!neFile) return 0;
+
+    if (!neProbeBitrate()) {                 /* 不是 MP3，别往芯片里灌 */
+        neFile.close();
+        neName = "";
+        return 0;
+    }
 
     neName  = name;
     neTotal = neFile.size();
     neSent  = 0;
     neCacheLen = 0;
     neCachePos = 0;
+    neNakBurst = 0;
+    neNextSend = millis() + 20;
 
     uint8_t on = 1;
     plSendFrame(NE_T_AUDIO_CTL, &on, 1);
@@ -175,6 +234,7 @@ static void neMp3Start(const String &name)
     neInflight = 0;
     nePlay = 1;
     neLastAct = millis();
+    return 1;
 }
 
 /* 1 = 发出一块，0 = 文件读完，-1 = 这圈发不出去（TX 环没地方） */
@@ -227,6 +287,7 @@ static void neMp3Loop(void)
             if (neSent >= neLastTake) neSent -= neLastTake;
         }
         neLastAct = millis();
+        neNakBurst = 1;                /* 下一圈先歇 30ms，等 ring 放掉一点 */
         if (++neNakTotal > 30) {
             uint8_t off = 0;
             plSendFrame(NE_T_AUDIO_CTL, &off, 1);
@@ -253,19 +314,31 @@ static void neMp3Loop(void)
     }
 
     if (nePlay == 2) {
-        while (neInflight < NE_WINDOW) {
-            int r = neMp3Chunk();
-            if (r > 0) continue;
-            if (r == 0) {                    /* 文件读完，等剩下的 ACK 回来再关 */
-                nePlay = 5;
-            }
-            break;
+        /* 按码率派节拍：一块 NE_CHUNK 字节要多久发一次，
+           等于 NE_CHUNK*8/bitrate 毫秒。128k 就是 15ms，320k 是 6ms。
+           发得比码率快，STM32 的 4KB ring 会被灌满，它就会回 NAK，
+           那时退回去、歇 30ms —— 等于自动降到芯片真正吃得下的速度。 */
+        if (neNakBurst) {
+            neNakBurst = 0;
+            neNextSend = millis() + 30;
+            return;
         }
-        if (nePlay != 2) return;
+        if ((int32_t)(millis() - neNextSend) < 0) return;
+
+        int r = neMp3Chunk();
+        if (r > 0) {
+            neNextSend = millis() + (uint32_t)((NE_CHUNK * 8 + neBitrate - 1) / neBitrate);
+        } else if (r == 0) {
+            nePlay = 5;                      /* 文件读完 */
+            neLastAct = millis();
+        }
+        return;
     }
 
-    if (nePlay == 5) {                       /* 在途的块都确认了，才告诉 STM32 收尾 */
-        if (neInflight == 0 && neAudioAck == 0) {
+    if (nePlay == 5) {
+        /* STM32 不再逐块 ACK，这里按时间估：ring 4KB + 芯片内部 FIFO，
+           128kbps 下最多 300ms 就放空。等 800ms 再收尾，足够。 */
+        if ((uint32_t)(millis() - neLastAct) > 800) {
             uint8_t off = 0;
             plSendFrame(NE_T_AUDIO_CTL, &off, 1);
             neCtlAck = 0;
@@ -384,9 +457,10 @@ static void neApiMp3Play(void)
 {
     String n = ne_http->arg("n");
     if (n.length() == 0) { ne_http->send(400, "application/json", "{\"ok\":0}"); return; }
-    neMp3Start(n);
+    int rc = neMp3Start(n);
     ne_http->sendHeader("Cache-Control", "no-store");
-    ne_http->send(200, "application/json", (nePlay != 0) ? "{\"ok\":1}" : "{\"ok\":0}");
+    if (rc) ne_http->send(200, "application/json", "{\"ok\":1}");
+    else    ne_http->send(200, "application/json", "{\"ok\":0,\"err\":\"notmp3\"}");
 }
 
 static void neApiMp3Ctl(void)
@@ -554,17 +628,23 @@ static void neBegin(WebServer *h, WebSocketsServer *w)
 /* 每 3 秒报一次实际供给速率。
    128kbps 的歌要 16KB/s，320kbps 要 40KB/s。
    这里长期低于 18KB/s，卡顿就是供给不足，跟解码器、跟喇叭都没关系；
-   如果一直是 80KB/s 以上还在卡，那问题在 STM32 侧或 VS1053 本身。 */
+   如果一直是 80KB/s 以上还在卡，那问题在 STM32 侧或 VS1053 本身。
+   注意 neSent 在换歌时会被清零，这里必须挡住下溢，否则算出一个天文数字。 */
 static void neMp3Stat(void)
 {
     static uint32_t statTs = 0, statSent = 0;
-    if ((uint32_t)(millis() - statTs) < 3000) return;
-    statTs = millis();
-    uint32_t d = neSent - statSent;
+    uint32_t now = millis();
+    if ((uint32_t)(now - statTs) < 3000) return;
+
+    uint32_t dt = now - statTs;
+    uint32_t d  = (neSent >= statSent) ? (neSent - statSent) : 0;
+    statTs   = now;
     statSent = neSent;
+
     if (nePlay == 0 || !Serial) return;
-    Serial.printf("[MP3] %lu B/s  inflight=%u ack=%u  %lu/%lu\n",
-                  (unsigned long)(d / 3), neInflight, neAudioAck,
+    Serial.printf("[MP3] %lu B/s  br=%uk  %lu/%lu\n",
+                  (unsigned long)((uint32_t)((uint64_t)d * 1000ULL / dt)),
+                  (unsigned)neBitrate,
                   (unsigned long)neSent, (unsigned long)neTotal);
 }
 

@@ -389,8 +389,12 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 
 	case LINK_T_AUDIO:
 		/* 一块 MP3 码流：只往 ring 里拷，不在这里碰 VS1053。
-		   拷完立刻 ACK，ESP32 就能按自己的节奏继续推；
-		   真正喂芯片是主循环里的 VS1053_Audio_Pump 按 DREQ 走的。 */
+		   真正喂芯片是主循环里的 VS1053_Audio_Pump 按 DREQ 走的。
+		   流控改成"只在装不下时才吭声"：
+		   原来每收一块就回一个 ACK，一秒一百多个小帧，
+		   ESP32 全都要原样广播给网页，手机端 TCP 一堵，
+		   ESP32 的 uart 段就会被 ws.broadcastBIN 拖住（实测 10 秒）。
+		   收下就静默，满了才回 0，上行流量直接降两个数量级。 */
 		if (len > 0)
 		{
 			if (!audio_mode)
@@ -400,15 +404,14 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 			if (VS1053_Audio_Free() >= len)
 			{
 				VS1053_Audio_Push(pay, len);
-				ack[0] = 1;
 			}
 			else
 			{
 				ack[0] = 0;                /* ring 满了，让 ESP32 缓一拍 */
+				link_send(LINK_T_AUDIO_ACK, ack, 1);
 			}
 			last_audio_tick = HAL_GetTick();
 		}
-		link_send(LINK_T_AUDIO_ACK, ack, 1);
 		break;
 
 	case LINK_T_HELLO:
