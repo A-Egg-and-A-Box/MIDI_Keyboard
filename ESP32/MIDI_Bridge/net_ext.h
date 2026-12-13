@@ -51,6 +51,15 @@ static uint32_t neTotal = 0, neSent = 0, neLastAct = 0;
 static volatile uint8_t neAudioAck = 0;   /* 收到几个块 ACK，用计数而不是标志 */
 static volatile uint8_t neCtlAck   = 0;
 
+/* 一次从 FAT 读 4 块（960 字节）放到 RAM。
+   ESP32 的 FAT 和 WiFi 栈共用同一片 SPI Flash，WiFi 收发的时候
+   Flash 访问要排队，单次 read 偶尔会抖到几毫秒。
+   每块都去读一次，这个抖动就直接落到音频供给上，听起来就是顿一下。
+   一次读 4 块，FAT 访问次数降到 1/4，抖动能被后面 3 块吃掉。 */
+#define NE_PRE     4
+static uint8_t  neCache[NE_CHUNK * NE_PRE];
+static uint16_t neCacheLen = 0, neCachePos = 0;
+
 /* 滑动窗口：不等上一块的 ACK 就把下一块推进去。
    原来是"发一块 → 等 ACK → 再发一块"，一来一回把 STM32 喂 VS1053
    的时间全串起来了，240 字节要 15~17ms，吞吐只有 14KB/s，
@@ -146,6 +155,8 @@ static void neMp3Start(const String &name)
     neName  = name;
     neTotal = neFile.size();
     neSent  = 0;
+    neCacheLen = 0;
+    neCachePos = 0;
 
     uint8_t on = 1;
     plSendFrame(NE_T_AUDIO_CTL, &on, 1);
@@ -165,12 +176,19 @@ static int neMp3Chunk(void)
        读出来再丢会把码流咬掉一块，声音直接爆。反正下一圈还会进来。 */
     if (Serial1.availableForWrite() < (int)NE_CHUNK + 8) return -1;
 
-    static uint8_t buf[NE_CHUNK];       /* 240 字节，别每次压栈 */
-    int n = neFile.read(buf, NE_CHUNK);
-    if (n <= 0) return 0;
+    if (neCachePos >= neCacheLen) {
+        int n = neFile.read(neCache, sizeof(neCache));
+        if (n <= 0) return 0;
+        neCacheLen = (uint16_t)n;
+        neCachePos = 0;
+    }
 
-    plSendFrame(NE_T_AUDIO, buf, (uint8_t)n);
-    neSent += n;
+    uint16_t avail = neCacheLen - neCachePos;
+    uint8_t  take  = (avail > NE_CHUNK) ? NE_CHUNK : (uint8_t)avail;
+
+    plSendFrame(NE_T_AUDIO, neCache + neCachePos, take);
+    neCachePos += take;
+    neSent  += take;
     neInflight++;
     neLastAct = millis();
     return 1;
@@ -309,6 +327,23 @@ static void neApiMp3List(void)
         }
     }
     j += "]}";
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", j);
+}
+
+/* 播放进度：只回三个变量，不碰 FAT、不拼列表。
+   网页原来每秒打一次 /api/mp3list，那个会把目录从头 openNextFile 一遍、
+   再重新拼一遍 JSON，正好卡在音频供给的节奏上，
+   听感就是"每隔一秒顿一下"。 */
+static void neApiMp3Pos(void)
+{
+    String j = "{\"cur\":\"";
+    j += (nePlay != 0) ? neJsonEsc(neName) : String("");
+    j += "\",\"tot\":";
+    j += (nePlay != 0) ? neTotal : 0;
+    j += ",\"pos\":";
+    j += (nePlay != 0) ? neSent : 0;
+    j += "}";
     ne_http->sendHeader("Cache-Control", "no-store");
     ne_http->send(200, "application/json", j);
 }
@@ -472,6 +507,7 @@ static void neBegin(WebServer *h, WebSocketsServer *w)
     ne_http->on("/api/net",      HTTP_GET,  neApiNet);
     ne_http->on("/api/net",      HTTP_POST, neApiNetSet);
     ne_http->on("/api/mp3list",  HTTP_GET,  neApiMp3List);
+    ne_http->on("/api/mp3pos",   HTTP_GET,  neApiMp3Pos);
     ne_http->on("/api/mp3play",  HTTP_POST, neApiMp3Play);
     ne_http->on("/api/mp3ctl",   HTTP_POST, neApiMp3Ctl);
     ne_http->on("/api/mp3del",   HTTP_POST, neApiMp3Del);
@@ -483,10 +519,28 @@ static void neBegin(WebServer *h, WebSocketsServer *w)
     if (neSsid.length()) neStaApply();
 }
 
+/* 每 3 秒报一次实际供给速率。
+   128kbps 的歌要 16KB/s，320kbps 要 40KB/s。
+   这里长期低于 18KB/s，卡顿就是供给不足，跟解码器、跟喇叭都没关系；
+   如果一直是 80KB/s 以上还在卡，那问题在 STM32 侧或 VS1053 本身。 */
+static void neMp3Stat(void)
+{
+    static uint32_t statTs = 0, statSent = 0;
+    if ((uint32_t)(millis() - statTs) < 3000) return;
+    statTs = millis();
+    uint32_t d = neSent - statSent;
+    statSent = neSent;
+    if (nePlay == 0 || !Serial) return;
+    Serial.printf("[MP3] %lu B/s  inflight=%u ack=%u  %lu/%lu\n",
+                  (unsigned long)(d / 3), neInflight, neAudioAck,
+                  (unsigned long)neSent, (unsigned long)neTotal);
+}
+
 static void neLoop(void)
 {
     neWifiLoop();
     neMp3Loop();
+    neMp3Stat();
 }
 
 #endif

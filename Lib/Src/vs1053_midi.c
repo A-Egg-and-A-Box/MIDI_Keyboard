@@ -138,6 +138,14 @@ void VS1053_MIDI_SetExpression(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8
 /* 进入 MP3 解码模式：复位芯片、不加载 MIDI 补丁 */
 void VS1053_Audio_Enter(VS1053_HandleTypeDef *hvs){
 	VS1053_Init(hvs);                          /* 硬件复位 + soft_reset，SCI_MODE=0x0890 */
+	/* 0x0820 = SM_SDINEW | SM_STREAM。
+	   soft_reset 里留的是 0x0890，那个还带着 EarSpeaker（空间音效）：
+	   放 mp3 的时候这套 DSP 既费算力又让声音发飘，不需要。
+	   更要紧的是 STREAM 位必须开——它让 VS1053 在码流短暂断供时
+	   沿用上一个采样率继续输出，而不是重新同步解码器。
+	   不开的话，每一次供给抖动都会变成一声"咔"。
+	   MIDI 模式仍然保留 0x0890，那是为了合成音色的空间感，两回事。 */
+	VS1053_WriteRegister(hvs, VS1053_SCI_MODE, 0x0820);
 	VS1053_SetOutputVolume(hvs, 125);
 	VS1053_WaitForDREQ(hvs);
 }

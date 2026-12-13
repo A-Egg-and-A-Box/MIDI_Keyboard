@@ -802,7 +802,9 @@ function loadMp3(){
 }
 
 function pollMp3(){
-  fetch('/api/mp3list').then(r => r.json()).then(function(o){
+  /* 用 /api/mp3pos 而不是 /api/mp3list：后者要遍历整个目录再拼 JSON，
+     每秒一次正好卡在音频供给的节奏上，听起来就是隔一秒顿一下。 */
+  fetch('/api/mp3pos').then(r => r.json()).then(function(o){
     if (o.cur){
       const pct = o.tot ? Math.min(100, Math.floor(o.pos * 100 / o.tot)) : 0;
       document.getElementById('mp3Name').textContent = o.cur;
