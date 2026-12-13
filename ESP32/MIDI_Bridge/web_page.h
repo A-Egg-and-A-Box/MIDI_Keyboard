@@ -588,13 +588,15 @@ function buildKeys(){
     k.className='key';
     k.innerHTML='<b></b><s></s>';
     const down=function(e){ e.preventDefault(); if(k.classList.contains('press')) return;
+      try{ k.setPointerCapture(e.pointerId); }catch(_){}
       k.classList.add('press'); sendKeyNote(i,100,1); emitKey(i,1); };
     const up=function(e){ e.preventDefault(); if(!k.classList.contains('press')) return;
       k.classList.remove('press'); sendKeyNote(i,0,0); emitKey(i,0); };
     k.addEventListener('pointerdown',down);
     k.addEventListener('pointerup',up);
     k.addEventListener('pointercancel',up);
-    k.addEventListener('pointerleave',up);
+    /* 不绑 pointerleave：手指在键上轻微滑动不该把它弹起；
+       有了 setPointerCapture，抬起/取消事件会稳定送回本元素 */
     box.appendChild(k); keyEls.push(k);
   }
   refreshKeys();
@@ -976,7 +978,7 @@ function refreshNp(){
  *  游戏 1：钢琴块
  * ======================================================================= */
 const GT={ run:false, cv:null, ctx:null, W:0,H:0, laneW:0, judgeY:0,
-           notes:[], nextSpawn:0, gap:780, speed:190, score:0, combo:0, best:0,
+           notes:[], nextSpawn:0, gap:850, speed:160, score:0, combo:0, best:0,
            last:0, raf:0, held:[false,false,false,false,false] };
 
 function resizeTiles(){
@@ -1076,7 +1078,7 @@ function tilesKey(col, on){
     const d=Math.abs(n.y-GT.judgeY);
     if(d<bestD){ bestD=d; best=i; }
   }
-  if(best>=0 && bestD<58){
+  if(best>=0 && bestD<74){
     GT.notes[best].hit=true;
     GT.score++; GT.combo++;
     if(GT.combo>GT.best) GT.best=GT.combo;
@@ -1148,7 +1150,7 @@ function pitchJudge(idx){
 
   if(GP.score>=10){ pitchEnd('win'); return; }
   if(GP.score<=-5){ pitchEnd('lose'); return; }
-  setTimeout(function(){ if(GP.run) pitchNext(); }, 420);
+  setTimeout(function(){ if(GP.run) pitchNext(); }, 220);
 }
 
 function pitchEnd(kind){
@@ -1270,6 +1272,12 @@ window.addEventListener('keyup',function(e){
   if(i<0) return;
   pcDown[i]=0; emitKey(i,0); sendKeyNote(i,0,0);
   if(keyEls[i]) keyEls[i].classList.remove('press');
+});
+/* 切窗、失焦、点到别处都可能把 keyup 丢掉，导致某个键卡在"已按下"
+   再也按不动。失焦时把按下状态全清掉，下次按重新开始。 */
+window.addEventListener('blur',function(){
+  for(const k in pcDown) pcDown[k]=0;
+  pcDown={};
 });
 window.addEventListener('resize',function(){ resizeTiles(); });
 

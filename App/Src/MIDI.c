@@ -339,38 +339,55 @@ int16_t MIDI_NoteByIndex(uint8_t idx, const MIDI_Parameters* p){
 }
 
 //MIDI弹奏函数:按下发NoteOn、松开发NoteOff
+//带软件消抖:采样与已确认状态不同时连续 DEBOUNCE_TICKS 圈一致才翻转,
+//滤掉机械键通断抖动在按下瞬间产生的假抬起/假按下,避免事件被打断。
+#define DEBOUNCE_TICKS 2
 void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState keyboard[3][5]){
 	int i,j;
 	int16_t note;
+	static uint8_t deb_cnt[3][5];
 	for (i = 0; i < 3; i++)
 	{
 		for (j = 0; j < 5; j++)
 		{
-			if (keyboard[i][j] == Pressed && lastkeyboard[i][j] != Pressed)
+			BtnState raw = keyboard[i][j];
+			if (raw != lastkeyboard[i][j])
 			{
-				note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);   //计算音符值
-				if (note >= 0)
-				{
-					VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, 100);
-					MIDI_LastNote = (uint8_t)note;                          //给 OLED 显示用
-				}
-				/* 上行给网页：游戏按"第几格"判定，不依赖音域是否合法，所以无条件发 */
-				Link_SendKeyNote((uint8_t)((i * 5) + j), 100, 1);
+				if (deb_cnt[i][j] < DEBOUNCE_TICKS) deb_cnt[i][j]++;
 			}
-			else if (keyboard[i][j] == Unpressed && lastkeyboard[i][j] == Pressed)
+			else
 			{
-				note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);
-				if (note >= 0)
+				deb_cnt[i][j] = 0;
+			}
+
+			if (deb_cnt[i][j] >= DEBOUNCE_TICKS)
+			{
+				if (raw == Pressed && lastkeyboard[i][j] != Pressed)
 				{
-					VS1053_MIDI_NoteOff(hvs, 0, (uint8_t)note, 0);
-					if (MIDI_LastNote == (uint8_t)note)                  //松开的就是最后按的，清掉
+					note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);   //计算音符值
+					if (note >= 0)
 					{
-						MIDI_LastNote = 0xFF;
+						VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, 100);
+						MIDI_LastNote = (uint8_t)note;                          //给 OLED 显示用
 					}
+					/* 上行给网页：游戏按"第几格"判定，不依赖音域是否合法，所以无条件发 */
+					Link_SendKeyNote((uint8_t)((i * 5) + j), 100, 1);
 				}
-				Link_SendKeyNote((uint8_t)((i * 5) + j), 0, 0);
+				else if (raw == Unpressed && lastkeyboard[i][j] == Pressed)
+				{
+					note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);
+					if (note >= 0)
+					{
+						VS1053_MIDI_NoteOff(hvs, 0, (uint8_t)note, 0);
+						if (MIDI_LastNote == (uint8_t)note)                  //松开的就是最后按的，清掉
+						{
+							MIDI_LastNote = 0xFF;
+						}
+					}
+					Link_SendKeyNote((uint8_t)((i * 5) + j), 0, 0);
+				}
+				lastkeyboard[i][j] = raw; deb_cnt[i][j] = 0;
 			}
-			lastkeyboard[i][j] = keyboard[i][j];
 		}
 	}
 }
