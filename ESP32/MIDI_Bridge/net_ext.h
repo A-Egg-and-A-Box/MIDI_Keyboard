@@ -265,6 +265,39 @@ static int neMp3Chunk(void)
     return 1;
 }
 
+/* 跳到第 sec 秒。
+   VS1053 在 SM_STREAM 下没有时间轴，它就是个纯数据流解码器，不认"第几秒"。
+   但 MP3 是分帧的，每帧自带 0xFFEx 同步字，所以从文件里任意位置开始喂，
+   芯片会自己找下一个帧头接上，最多丢一帧（26ms）。
+   所以 seek 就是"算字节偏移 → 从那儿继续读"，CBR 下足够准。
+   VBR 会有偏差（按平均码率算），但这种文件本来就不该给 SM_STREAM 用。 */
+static int neMp3Seek(uint32_t sec)
+{
+    if (nePlay == 0 || !neFile) return 0;
+
+    uint32_t bps = (uint32_t)neBitrate * 1000 / 8;      /* 每秒字节数 */
+    uint32_t off = sec * bps;
+
+    if (neTotal && off >= neTotal) off = neTotal - 1;
+
+    uint8_t clr = 2;                                    /* 2 = 只清缓冲，不退模式 */
+    plSendFrame(NE_T_AUDIO_CTL, &clr, 1);
+
+    neFile.seek(off);
+    neCacheLen = 0;
+    neCachePos = 0;
+    neSent     = off;
+    neInflight = 0;
+    neAudioAck = 0;
+    neAudioNak = 0;
+    neNakTotal = 0;
+    neNakBurst = 0;
+    neLastAct  = millis();
+    neNextSend = millis() + 10;
+    nePlay     = 2;                                     /* 已经在解码模式里，直接接着发 */
+    return 1;
+}
+
 static void neMp3Loop(void)
 {
     if (nePlay == 0) return;
@@ -442,12 +475,35 @@ static void neApiMp3List(void)
    听感就是"每隔一秒顿一下"。 */
 static void neApiMp3Pos(void)
 {
+    uint8_t  on  = (nePlay != 0) ? 1 : 0;
+    uint32_t tot = on ? neTotal : 0;
+    uint32_t pos = on ? neSent  : 0;
+    uint32_t bps = (uint32_t)neBitrate * 1000 / 8;      /* 每秒字节数 */
+    uint32_t dur = (bps && tot) ? (tot / bps) : 0;
+    uint32_t now = (bps) ? (pos / bps) : 0;
+
     String j = "{\"cur\":\"";
-    j += (nePlay != 0) ? neJsonEsc(neName) : String("");
-    j += "\",\"tot\":";
-    j += (nePlay != 0) ? neTotal : 0;
-    j += ",\"pos\":";
-    j += (nePlay != 0) ? neSent : 0;
+    j += on ? neJsonEsc(neName) : String("");
+    j += "\",\"tot\":";  j += tot;
+    j += ",\"pos\":";    j += pos;
+    j += ",\"br\":";     j += neBitrate;
+    j += ",\"dur\":";    j += dur;                      /* 总时长（秒），网页画进度条用 */
+    j += ",\"sec\":";    j += now;                      /* 当前秒，网页显示时间用 */
+    j += "}";
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", j);
+}
+
+/* 拖动进度条：?sec=N */
+static void neApiMp3Seek(void)
+{
+    uint32_t sec = (uint32_t)ne_http->arg("sec").toInt();
+    int ok = neMp3Seek(sec);
+
+    String j = "{\"ok\":";
+    j += ok;
+    j += ",\"sec\":";
+    j += sec;
     j += "}";
     ne_http->sendHeader("Cache-Control", "no-store");
     ne_http->send(200, "application/json", j);
@@ -640,6 +696,7 @@ static void neBegin(WebServer *h, WebSocketsServer *w)
     ne_http->on("/api/net",      HTTP_POST, neApiNetSet);
     ne_http->on("/api/mp3list",  HTTP_GET,  neApiMp3List);
     ne_http->on("/api/mp3pos",   HTTP_GET,  neApiMp3Pos);
+    ne_http->on("/api/mp3seek",  HTTP_GET,  neApiMp3Seek);
     ne_http->on("/api/mp3play",  HTTP_POST, neApiMp3Play);
     ne_http->on("/api/mp3ctl",   HTTP_POST, neApiMp3Ctl);
     ne_http->on("/api/mp3del",   HTTP_POST, neApiMp3Del);

@@ -383,10 +383,26 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		break;
 
 	case LINK_T_AUDIO_CTL:
-		/* ESP32 要开始/结束放 MP3 */
+		/* ESP32 控制音频模式，三档：
+		   0 = 回 MIDI 模式（卸补丁）
+		   1 = 进 MP3 解码（加载解码器）
+		   2 = 只清缓冲，不退模式 —— 拖动进度条时用这个。
+		       不能复用 1：那会把 MIDI 补丁重新加载再卸掉，白丢半秒；
+		       而 ring 清空后 VS1053 会自己在 SDI 上重新找 0xFFEx 帧同步，
+		       从新位置接上，中间最多丢一两帧（20ms），听感就是"顿一下"。 */
 		if (len >= 1)
 		{
-			link_audio_switch(pay[0] ? 1 : 0);
+			if (pay[0] == 2)
+			{
+				if (audio_mode)
+				{
+					VS1053_Audio_Clear();
+				}
+			}
+			else
+			{
+				link_audio_switch(pay[0] ? 1 : 0);
+			}
 			ack[0] = type;
 			ack[1] = 0;
 			link_send(LINK_T_ACK, ack, 2);

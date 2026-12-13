@@ -1,384 +1,536 @@
 #ifndef WEB_PAGE_H
 #define WEB_PAGE_H
 
-/* 网页控制台的整份 HTML，约 1100 行。
-   单独放一个文件，是因为它占了 MIDI_Bridge.ino 的八成，
-   和 C++ 代码混在一起就没法读也没法改。
-   注意：ESP32 FAT 里的 /web/index.html 优先于这一份，
-   改网页时 ESP32/web/index.html 和这里必须同步。 */
+/* ---------------------------------------------------------------------------
+ *  内置网页（也是出厂默认界面）
+ *
+ *  这个文件是【生成】的，不要手改。
+ *  唯一真源：ESP32/web/index.html
+ *  改完真源后跑 ESP32\tools\gen_web_page.ps1 重新生成。
+ *
+ *  以前 index.html 和这里各存一份、逐字手工复制，改一处忘另一处，
+ *  出过好几次"手机打开还是旧界面"的问题，所以改成生成。
+ * ------------------------------------------------------------------------- */
 
 static const char PAGE_HTML[] = R"rawliteral(
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>MIDI 键盘</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
+<title>MIDI 键盘 · 控制台</title>
 <style>
-:root{--bg:#0d1117;--fg:#e6edf3;--dim:#8b949e;--card:#161b22;--line:#30363d;
-      --acc:#2f81f7;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--key:#21262d}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:var(--bg);color:var(--fg);
-     font:14px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-.wrap{max-width:780px;margin:0 auto;padding:14px 14px 44px}
-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
-.dots{margin-left:auto;display:flex;gap:11px;font-size:11px;color:var(--dim)}
-.dot{display:flex;align-items:center;gap:5px}
-.dot i{width:7px;height:7px;border-radius:50%;background:#484f58;display:block;transition:.2s}
-.dot.on i{background:var(--ok);box-shadow:0 0 6px var(--ok)}
-.dot.err i{background:var(--bad);box-shadow:0 0 6px var(--bad)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:11px;
-      padding:13px;margin-bottom:11px}
-.card h2{font-size:11px;color:var(--dim);margin:0 0 11px;font-weight:500;letter-spacing:1.2px;
-      display:flex;align-items:center;gap:8px}
-.card h2 em{font-style:normal;color:var(--acc);margin-left:auto;font-size:11px;letter-spacing:0}
-/* 当前界面条 */
-.screen{background:linear-gradient(180deg,#1b2230,#161b22)}
-.srow{display:flex;align-items:baseline;gap:9px}
-#scrName{font-size:15px;font-weight:600;color:var(--fg)}
-#scrHint{font-size:11px;color:var(--dim);line-height:1.4}
-.bar{height:4px;background:#21262d;border-radius:2px;margin-top:10px;overflow:hidden}
-.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
-/* 琴键 */
-.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
-.key{background:var(--key);border:1px solid var(--line);border-radius:8px;
-     padding:13px 0 11px;text-align:center;
-     user-select:none;touch-action:none;transition:background .06s,transform .06s;
-     cursor:pointer;color:#c9d1d9;position:relative}
-.key b{display:block;font-size:13px;font-weight:600;line-height:1.2}
-.key s{display:block;text-decoration:none;font-size:9px;color:#6e7681;margin-top:2px}
-.key.press{background:var(--acc);border-color:var(--acc);color:#fff;transform:scale(.95)}
-.key.press s{color:#cfe3ff}
-/* 自动演奏时的灯：绿框，和手按的蓝底区分开；手按的优先 */
-.key.auto:not(.press){background:#1b3a26;border-color:#3fb950;color:#fff;
-     box-shadow:0 0 10px #3fb95055}
-.key.auto:not(.press) s{color:#8fd6a3}
-/* 滑块 */
-.row{display:flex;align-items:center;gap:11px;margin-bottom:11px}
-.row:last-child{margin-bottom:0}
-.row label{width:52px;font-size:12px;color:var(--dim);flex:none}
-.row input[type=range]{flex:1;-webkit-appearance:none;height:4px;border-radius:2px;
-     background:#30363d;outline:none}
-.row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:17px;height:17px;
-     border-radius:50%;background:var(--acc);cursor:pointer}
-.row .val{width:78px;text-align:right;font-size:12px;color:var(--fg);flex:none;
-     font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* 开关 */
-.sw{width:46px;height:24px;border-radius:12px;background:#30363d;position:relative;
-    cursor:pointer;flex:none;transition:.2s;border:none;padding:0}
-.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;
-    border-radius:50%;background:#8b949e;transition:.2s}
-.sw.on{background:var(--acc)}
-.sw.on::after{left:25px;background:#fff}
-/* 按钮 */
-.btn{background:var(--key);border:1px solid var(--line);color:var(--fg);
-     border-radius:7px;padding:9px 15px;font-size:13px;cursor:pointer;transition:.15s}
-.btn:hover{border-color:var(--acc);color:#fff}
-.btn:active{transform:scale(.97)}
-.btn:disabled{opacity:.35;cursor:not-allowed}
-.btns{display:flex;gap:8px;flex-wrap:wrap}
-/* 面板按键：删了（没有菜单了） */
-/* 曲库 */
-.np{background:#0f1620;border:1px solid var(--line);border-radius:9px;padding:11px;margin-bottom:11px}
-.nptop{display:flex;align-items:baseline;gap:8px;font-size:12px}
-#npName{font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#npTime{margin-left:auto;color:var(--dim);font-variant-numeric:tabular-nums;flex:none}
-.songs{margin-top:4px;max-height:320px;overflow-y:auto}
-.song{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:8px;
-      border:1px solid transparent;cursor:pointer;transition:.12s}
-.song:hover{background:#1c2230;border-color:var(--line)}
-.song.on{background:#1f6feb22;border-color:var(--acc)}
-.song .nm{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.song .sz{font-size:10px;color:var(--dim);flex:none;font-variant-numeric:tabular-nums}
-.song .del{background:none;border:none;color:#6e7681;font-size:15px;line-height:1;
-      cursor:pointer;padding:2px 4px;flex:none}
-.song .del:hover{color:var(--bad)}
-.empty{font-size:12px;color:var(--dim);padding:14px 4px;text-align:center}
-.btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
-.btn.primary:hover{background:#388bfd;color:#fff}
-/* 日志 */
-#logtxt{background:#010409;border-radius:7px;padding:9px;height:165px;overflow-y:auto;
-     font:11px/1.7 ui-monospace,Consolas,monospace;color:#8b949e;white-space:pre-wrap;
-     word-break:break-all}
-.tx{color:#58a6ff}.rx{color:#3fb950}.er{color:#f85149}.wr{color:#d29922}
-.tip{font-size:12px;color:var(--warn);margin-top:9px;line-height:1.6}
-.note{font-size:12px;color:var(--dim);line-height:1.7}
-.note b{color:var(--fg)}
-.note code{background:#21262d;border-radius:4px;padding:1px 5px;font-size:11px;
-     color:#79c0ff;font-family:ui-monospace,Consolas,monospace}
-.note ul{margin:7px 0 0;padding-left:18px}
-.note li{margin-bottom:5px}
-.kbd{display:inline-block;min-width:17px;text-align:center;background:#21262d;
-     border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;
-     padding:0 4px;font-size:10px;color:#c9d1d9;margin:0 1px}
+:root{
+  --bg:#0a0d13; --card:rgba(255,255,255,.05); --card2:rgba(255,255,255,.028);
+  --line:rgba(255,255,255,.085); --txt:#e8eef6; --dim:#8a96a8; --dim2:#5f6b7d;
+  --acc:#2dd4bf; --acc2:#818cf8; --warn:#fbbf24; --er:#fb7185; --ok:#34d399;
+  --r:16px;
+}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--txt);
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  padding-bottom:34px; overflow-x:hidden;
+}
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+  background:
+    radial-gradient(760px 460px at 12% -8%, rgba(45,212,191,.12), transparent 62%),
+    radial-gradient(680px 420px at 92% 4%, rgba(129,140,248,.13), transparent 62%),
+    radial-gradient(900px 600px at 50% 108%, rgba(56,189,248,.06), transparent 70%);
+}
+.wrap{position:relative;z-index:1;max-width:880px;margin:0 auto;padding:0 14px}
+
+/* ---------- 顶栏 ---------- */
+.top{
+  position:sticky;top:0;z-index:50;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  background:linear-gradient(to bottom,rgba(10,13,19,.92),rgba(10,13,19,.66));
+  border-bottom:1px solid var(--line);
+}
+.topin{max-width:880px;margin:0 auto;padding:11px 14px;display:flex;align-items:center;gap:12px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:700;letter-spacing:.4px;font-size:16px;flex:1;min-width:0}
+.logo{
+  width:30px;height:30px;border-radius:9px;flex:none;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 4px 16px rgba(45,212,191,.28);
+  color:#04211d;font-size:17px;font-weight:800;
+}
+.brand small{display:block;font-weight:500;font-size:11px;color:var(--dim);letter-spacing:0}
+.lamps{display:flex;gap:7px;flex:none}
+.lamp{
+  display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim);
+  padding:4px 8px;border-radius:999px;background:var(--card2);border:1px solid var(--line);
+}
+.lamp i{width:7px;height:7px;border-radius:50%;background:#465063;transition:.25s}
+.lamp.on i{background:var(--ok);box-shadow:0 0 9px rgba(52,211,153,.85)}
+.lamp.err i{background:var(--er);box-shadow:0 0 9px rgba(251,113,133,.8)}
+.lamp.on{color:#cdeee2}
+
+/* ---------- Tab ---------- */
+.tabs{
+  position:sticky;top:56px;z-index:40;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;
+  max-width:880px;margin:0 auto;padding:9px 14px 11px;
+  background:linear-gradient(to bottom,rgba(10,13,19,.86),rgba(10,13,19,.5));
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+}
+.tabs button{
+  appearance:none;border:1px solid var(--line);background:var(--card2);color:var(--dim);
+  padding:9px 6px;border-radius:12px;font-size:13.5px;font-weight:600;cursor:pointer;
+  transition:.2s; font-family:inherit;
+}
+.tabs button.on{
+  color:#04241f;background:linear-gradient(135deg,var(--acc),#5eead4);
+  border-color:transparent;box-shadow:0 6px 18px rgba(45,212,191,.3);
+}
+.pane{display:none}
+.pane.on{display:block;animation:fade .28s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ---------- 卡片 ---------- */
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:15px;margin:12px 0;
+  box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 10px 30px rgba(0,0,0,.24);
+}
+.card h2{
+  font-size:14px;margin:0 0 13px;display:flex;align-items:center;gap:8px;
+  font-weight:700;letter-spacing:.2px;color:#dbe4ef;
+}
+.card h2 em{font-style:normal;margin-left:auto;font-size:11px;color:var(--dim2);font-weight:500}
+.hint{font-size:12.5px;color:var(--dim);line-height:1.65;margin:9px 0 0}
+.warnbox{
+  margin-top:11px;padding:9px 11px;border-radius:11px;font-size:12.5px;line-height:1.6;
+  color:#f0d9a8;background:rgba(251,191,36,.09);border:1px solid rgba(251,191,36,.24);
+}
+.okbox{color:#b6f0d8;background:rgba(52,211,153,.08);border-color:rgba(52,211,153,.22)}
+
+/* ---------- 屏幕镜像 ---------- */
+.screen{
+  border-radius:14px;padding:14px 16px;position:relative;overflow:hidden;
+  background:linear-gradient(160deg,rgba(14,20,30,.96),rgba(8,12,18,.96));
+  border:1px solid rgba(45,212,191,.22);
+  box-shadow:0 0 0 1px rgba(0,0,0,.4) inset,0 12px 34px rgba(0,0,0,.35);
+}
+.screen .glow{position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(320px 120px at 18% 0,rgba(45,212,191,.16),transparent 70%)}
+.scrrow{position:relative;display:flex;align-items:baseline;gap:10px}
+#scrName{font-size:19px;font-weight:700;letter-spacing:1px;color:#9ef7e5;text-shadow:0 0 18px rgba(45,212,191,.45)}
+#scrPage{margin-left:auto;font-size:11px;color:var(--dim2);font-variant-numeric:tabular-nums}
+#scrHint{position:relative;font-size:12.5px;color:#93a2b6;margin-top:7px;line-height:1.55}
+.scrline{height:1px;background:linear-gradient(to right,var(--acc),transparent);opacity:.5;margin:11px 0 9px}
+.bar{height:6px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden;position:relative}
+.bar > i{display:block;height:100%;width:0;border-radius:99px;
+  background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .35s ease}
+.small{font-size:11px;color:var(--dim2);font-variant-numeric:tabular-nums}
+
+/* ---------- 琴键 ---------- */
+.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:4px}
+.key{
+  position:relative;user-select:none;cursor:pointer;border-radius:12px;padding:14px 2px 11px;
+  background:linear-gradient(180deg,#1b2434,#141b27);
+  border:1px solid rgba(255,255,255,.11);
+  box-shadow:0 4px 0 rgba(0,0,0,.42),0 1px 0 rgba(255,255,255,.08) inset;
+  text-align:center;transition:transform .07s,box-shadow .07s,border-color .15s;
+}
+.key b{display:block;font-size:15px;font-weight:700;color:#dfe8f3;font-variant-numeric:tabular-nums}
+.key s{display:block;text-decoration:none;font-size:10px;color:var(--dim2);margin-top:3px}
+.key.press{
+  transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.42),0 0 0 1px var(--acc) inset;
+  border-color:rgba(45,212,191,.55);
+  background:linear-gradient(180deg,#1d3b3a,#152a2b);
+}
+.key.press b{color:#a7f3e4}
+.key.auto{border-color:rgba(52,211,153,.5);box-shadow:0 0 0 1px rgba(52,211,153,.4),0 0 18px rgba(52,211,153,.22)}
+.key.auto b{color:#8ff0c8}
+.key.hit{animation:hitpop .26s ease}
+@keyframes hitpop{0%{transform:scale(.94)}60%{transform:scale(1.04)}100%{transform:none}}
+
+/* ---------- 参数 ---------- */
+.row{display:grid;grid-template-columns:72px 1fr 96px;gap:11px;align-items:center;margin:11px 0}
+.row label{font-size:12.5px;color:var(--dim)}
+.row .val{font-size:12px;color:#b9c6d8;text-align:right;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input[type=range]{
+  -webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent;margin:0;
+}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:99px;
+  background:linear-gradient(90deg,rgba(45,212,191,.85),rgba(129,140,248,.85));opacity:.85}
+input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;width:19px;height:19px;border-radius:50%;margin-top:-7px;
+  background:#eaf6f4;border:2px solid #2dd4bf;box-shadow:0 3px 10px rgba(0,0,0,.45);
+}
+input[type=range]::-moz-range-track{height:5px;border-radius:99px;background:rgba(45,212,191,.8)}
+input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;background:#eaf6f4;border:2px solid #2dd4bf}
+.sw{
+  appearance:none;border:1px solid var(--line);background:var(--card2);color:var(--dim);
+  border-radius:10px;padding:6px 14px;font-size:12.5px;cursor:pointer;font-family:inherit;font-weight:600;
+}
+.sw.on{color:#04241f;background:linear-gradient(135deg,var(--acc),#5eead4);border-color:transparent}
+.grp{font-size:11px;color:var(--dim2);letter-spacing:1.5px;margin:16px 0 6px;text-transform:uppercase}
+
+/* ---------- 播放器 ---------- */
+.player{padding:14px}
+.pltop{display:flex;align-items:center;gap:10px}
+#mp3Name{font-size:15px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{font-size:11px;padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--dim);flex:none}
+.pill.on{color:#a7f3e4;border-color:rgba(45,212,191,.45);background:rgba(45,212,191,.1)}
+.seekwrap{margin-top:12px}
+.seekrow{display:flex;justify-content:space-between;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums;margin-top:5px}
+#mp3Seek{height:30px}
+#mp3Seek::-webkit-slider-runnable-track{height:7px}
+#mp3Seek::-webkit-slider-thumb{width:22px;height:22px;margin-top:-8px}
+#mp3Seek:disabled{opacity:.4}
+.btnrow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.btn{
+  appearance:none;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;
+  padding:9px 16px;border-radius:11px;border:1px solid var(--line);
+  background:var(--card2);color:#cfdae8;transition:.18s;
+}
+.btn:hover{background:rgba(255,255,255,.075)}
+.btn:disabled{opacity:.38;cursor:not-allowed}
+.btn.primary{background:linear-gradient(135deg,var(--acc),#5eead4);color:#04241f;border-color:transparent;
+  box-shadow:0 6px 18px rgba(45,212,191,.28)}
+.btn.ghost{background:transparent}
+.btn.danger{color:#ffc2cc;border-color:rgba(251,113,133,.35);background:rgba(251,113,133,.08)}
+
+/* ---------- 列表 ---------- */
+.list{display:flex;flex-direction:column;gap:7px;margin-top:4px}
+.item{
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;
+  background:var(--card2);border:1px solid var(--line);transition:.16s;
+}
+.item:hover{background:rgba(255,255,255,.07)}
+.item.on{border-color:rgba(45,212,191,.5);background:rgba(45,212,191,.085)}
+.item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;cursor:pointer}
+.item .sz{font-size:11px;color:var(--dim2);flex:none;font-variant-numeric:tabular-nums}
+.item button{
+  appearance:none;border:1px solid var(--line);background:transparent;color:var(--dim);
+  width:28px;height:28px;border-radius:9px;font-size:14px;cursor:pointer;flex:none;line-height:1;font-family:inherit;
+}
+.item button:hover{color:#fff;border-color:rgba(255,255,255,.3)}
+.empty{font-size:12.5px;color:var(--dim2);padding:16px 0;text-align:center}
+
+/* ---------- 游戏 ---------- */
+.gamebar{display:flex;align-items:center;gap:10px;margin-bottom:11px;flex-wrap:wrap}
+.score{display:flex;gap:14px;font-variant-numeric:tabular-nums}
+.score span{font-size:11px;color:var(--dim2)}
+.score b{font-size:19px;color:#a7f3e4}
+#tilesWrap{position:relative;border-radius:14px;overflow:hidden;background:#080b10;border:1px solid var(--line)}
+#tilesCv{display:block;width:100%;touch-action:none}
+.tilesover{
+  position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;
+  background:rgba(8,11,16,.82);backdrop-filter:blur(3px);font-size:13px;color:var(--dim);line-height:1.8;
+}
+.tilesover b{display:block;font-size:17px;color:#a7f3e4;margin-bottom:6px}
+.pitch{
+  display:grid;place-items:center;text-align:center;padding:22px 10px;
+  border-radius:14px;background:linear-gradient(160deg,rgba(45,212,191,.11),rgba(129,140,248,.07));
+  border:1px solid rgba(45,212,191,.24);
+}
+#pTarget{font-size:44px;font-weight:800;letter-spacing:2px;color:#b6f7ea;line-height:1.1;
+  text-shadow:0 0 30px rgba(45,212,191,.4)}
+#pSub{font-size:12.5px;color:var(--dim);margin-top:6px}
+.tline{height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:16px;width:100%}
+.tline > i{display:block;height:100%;width:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .1s linear}
+.goalbar{display:flex;justify-content:space-between;font-size:11px;color:var(--dim2);margin-top:9px;font-variant-numeric:tabular-nums}
+
+/* ---------- 日志 ---------- */
+#logtxt{
+  height:190px;overflow:auto;border-radius:12px;background:rgba(0,0,0,.42);border:1px solid var(--line);
+  padding:9px 11px;font:11.5px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;color:#93a2b6;
+}
+#logtxt div{white-space:pre-wrap;word-break:break-all}
+#logtxt .tx{color:#7dd3fc}
+#logtxt .rx{color:#a7f3e4}
+#logtxt .er{color:#fda4af}
+#logtxt .sy{color:#c4b5fd}
+
+.netgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:4px}
+input[type=text],input[type=password]{
+  width:100%;padding:10px 12px;border-radius:11px;background:rgba(0,0,0,.3);
+  border:1px solid var(--line);color:var(--txt);font-size:13px;font-family:inherit;outline:none;
+}
+input:focus{border-color:rgba(45,212,191,.5)}
+.codetxt{font:11.5px/1.7 ui-monospace,Consolas,monospace;color:#8fa3b8}
+details{font-size:12.5px;color:var(--dim);line-height:1.75}
+details summary{cursor:pointer;color:#cfdae8;font-weight:600;padding:4px 0}
+details ul{margin:8px 0 0 18px;padding:0}
+details li{margin:5px 0}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1>MIDI 键盘 · 网页控制台</h1>
-    <div class="dots">
-      <span class="dot" id="dWifi"><i></i>WiFi</span>
-      <span class="dot" id="dWs"><i></i>连接</span>
-      <span class="dot" id="dStm"><i></i>STM32</span>
-    </div>
-  </header>
 
-  <div class="card screen">
-    <div class="srow"><span id="scrName">待机</span><span id="scrHint">正在等 STM32 上线…</span></div>
-    <div class="bar"><i id="scrBar"></i></div>
+<div class="top"><div class="topin">
+  <div class="brand">
+    <div class="logo">♪</div>
+    <div>MIDI 键盘<small class="codetxt" id="netChip">192.168.4.1</small></div>
+  </div>
+  <div class="lamps">
+    <div class="lamp" id="dWifi"><i></i>WiFi</div>
+    <div class="lamp" id="dWs"><i></i>连接</div>
+    <div class="lamp" id="dStm"><i></i>STM32</div>
+  </div>
+</div></div>
+
+<div class="tabs">
+  <button class="on" data-tab="play">演奏</button>
+  <button data-tab="lib">曲库</button>
+  <button data-tab="game">游戏</button>
+  <button data-tab="set">设置</button>
+</div>
+
+<div class="wrap">
+
+<!-- ============ 演奏 ============ -->
+<div class="pane on" id="pane-play">
+
+  <div class="card">
+    <h2>屏幕<em>OLED 镜像</em></h2>
+    <div class="screen">
+      <div class="glow"></div>
+      <div class="scrrow">
+        <div id="scrName">待机</div>
+        <div id="scrPage"></div>
+      </div>
+      <div class="scrline"></div>
+      <div id="scrHint">等 STM32 上报界面…</div>
+      <div id="scrProgWrap" style="display:none;margin-top:11px">
+        <div class="bar"><i id="scrProg"></i></div>
+      </div>
+    </div>
+    <div class="hint">屏上显示的就是板子 OLED 那一屏。放曲子时这里出进度，弹琴时这里出刚按的音名。</div>
   </div>
 
   <div class="card">
     <h2>琴键<em id="keyInfo">C 大调 · 八度 5</em></h2>
     <div class="keys" id="keys"></div>
-    <div class="tip" id="keyTip"></div>
+    <div class="hint" id="keyTip"></div>
   </div>
 
   <div class="card">
-    <h2>旋钮 1 页 · 音色 · 音域 · 音量<em>对应 OLED 第 1 页</em></h2>
-    <div class="row"><label>乐器</label>
-      <input type="range" id="sIns" min="0" max="127" value="0">
-      <span class="val" id="vIns">1 大钢琴</span></div>
-    <div class="row"><label>八度</label>
-      <input type="range" id="sOct" min="1" max="7" value="5">
-      <span class="val" id="vOct">5 (C4)</span></div>
-    <div class="row"><label>大调</label>
-      <input type="range" id="sMaj" min="0" max="11" value="0">
-      <span class="val" id="vMaj">C 大调</span></div>
-    <div class="row" style="margin-top:11px"><label>音量</label>
-      <input type="range" id="sVol" min="0" max="127" value="125">
-      <span class="val" id="vVol">125</span></div>
-    <div class="tip">音量是芯片级总音量（SCI_VOL）。<b>旋钮 1 转到第 4 档也能调</b>，
-      和这根滑块改的是同一个值。OLED 第 1 页第 4 行显示的就是它。</div>
+    <h2>参数<em>和旋钮双向同步</em></h2>
+    <div class="grp">旋钮 1 页 · 音色 · 音域 · 音量</div>
+    <div class="row"><label>乐器</label><input type="range" id="sIns" min="0" max="127" value="0"><span class="val" id="vIns">1 大钢琴</span></div>
+    <div class="row"><label>八度</label><input type="range" id="sOct" min="1" max="7" value="5"><span class="val" id="vOct">5 (C4)</span></div>
+    <div class="row"><label>大调</label><input type="range" id="sMaj" min="0" max="11" value="0"><span class="val" id="vMaj">C 大调</span></div>
+    <div class="row"><label>音量</label><input type="range" id="sVol" min="0" max="127" value="125"><span class="val" id="vVol">125</span></div>
+    <div class="warnbox">音量是芯片级总音量（SCI_VOL），<b>旋钮 1 转到第 4 档也能调</b>，两边改的是同一个值。</div>
+
+    <div class="grp">旋钮 2 页 · 音效</div>
+    <div class="row"><label>延音</label><button class="sw" id="bDam">关闭</button><span class="val" id="vDam">关闭</span></div>
+    <div class="row"><label>表情</label><input type="range" id="sExp" min="0" max="127" value="120"><span class="val" id="vExp">120</span></div>
+    <div class="row"><label>混响</label><input type="range" id="sRev" min="0" max="127" value="0"><span class="val" id="vRev">0</span></div>
+    <div class="row"><label>合唱</label><input type="range" id="sCho" min="0" max="127" value="0"><span class="val" id="vCho">0</span></div>
+    <div class="row"><label>调制</label><input type="range" id="sMod" min="0" max="127" value="0"><span class="val" id="vMod">0</span></div>
+  </div>
+
+</div>
+
+<!-- ============ 曲库 ============ -->
+<div class="pane" id="pane-lib">
+
+  <div class="card player">
+    <h2>MP3 播放器<em>声音从键盘音箱出</em></h2>
+    <div class="pltop">
+      <div id="mp3Name">未在播放</div>
+      <div class="pill" id="mp3Br">--</div>
+      <div class="pill" id="mp3State">空闲</div>
+    </div>
+    <div class="seekwrap">
+      <input type="range" id="mp3Seek" min="0" max="1000" value="0" disabled>
+      <div class="seekrow"><span id="mp3Time">--:-- / --:--</span><span id="mp3Size">--</span></div>
+    </div>
+    <div class="btnrow">
+      <button class="btn primary" id="bMp3Play">从头播放</button>
+      <button class="btn" id="bMp3Stop">停止</button>
+      <button class="btn ghost" id="bMp3Rw">-10s</button>
+      <button class="btn ghost" id="bMp3Ff">+10s</button>
+    </div>
+    <div class="hint">进度条可以直接拖：松手才跳，拖动过程中不跟自动进度打架。
+      拖动是"按字节偏移重开一段"，VS1053 会自己找下一个帧头，所以会有一声很短的顿。</div>
   </div>
 
   <div class="card">
-    <h2>旋钮 2 页 · 音效<em>对应 OLED 第 2 页</em></h2>
-    <div class="row"><label>延音</label>
-      <button class="sw" id="bDam"></button>
-      <span class="val" id="vDam">关闭</span></div>
-    <div class="row"><label>表情</label>
-      <input type="range" id="sExp" min="0" max="127" value="120">
-      <span class="val" id="vExp">120</span></div>
-    <div class="row"><label>混响</label>
-      <input type="range" id="sRev" min="0" max="127" value="0">
-      <span class="val" id="vRev">0</span></div>
-    <div class="row"><label>合唱</label>
-      <input type="range" id="sCho" min="0" max="127" value="0">
-      <span class="val" id="vCho">0</span></div>
-    <div class="row"><label>调制</label>
-      <input type="range" id="sMod" min="0" max="127" value="0">
-      <span class="val" id="vMod">0</span></div>
+    <h2>MP3 曲库<em id="mp3Info">读取中…</em></h2>
+    <div class="btnrow" style="margin:0 0 11px">
+      <button class="btn primary" id="bMp3Up">上传 .mp3</button>
+      <button class="btn" id="bMp3Refresh">刷新</button>
+      <input type="file" id="mp3In" accept=".mp3,audio/mpeg" multiple style="display:none">
+    </div>
+    <div class="list" id="mp3songs"></div>
   </div>
 
   <div class="card">
-    <h2>曲库<em id="fsInfo">读取中…</em></h2>
-    <div class="btns" style="margin-bottom:11px">
-      <button class="btn primary" id="bUp" onclick="document.getElementById('fileIn').click()">上传 .mid</button>
-      <button class="btn" onclick="loadSongs()">刷新</button>
+    <h2>MIDI 曲库<em id="fsInfo">读取中…</em></h2>
+    <div class="btnrow" style="margin:0 0 11px">
+      <button class="btn primary" id="bUp">上传 .mid</button>
+      <button class="btn" id="bRefresh">刷新</button>
       <input type="file" id="fileIn" accept=".mid,.midi" multiple style="display:none">
     </div>
+    <div class="hint" id="midNow">未在播放</div>
+    <div class="list" id="songs" style="margin-top:11px"></div>
+  </div>
 
-    <div class="np" id="np">
-      <div class="nptop">
-        <span id="npName">未在播放</span>
-        <span id="npTime">--:-- / --:--</span>
+</div>
+
+<!-- ============ 游戏 ============ -->
+<div class="pane" id="pane-game">
+
+  <div class="card">
+    <h2>钢琴块<em>键盘 / 触屏都能玩</em></h2>
+    <div class="gamebar">
+      <div class="score">
+        <div><span>得分</span><br><b id="tScore">0</b></div>
+        <div><span>连击</span><br><b id="tCombo">0</b></div>
+        <div><span>最高</span><br><b id="tBest">0</b></div>
       </div>
-      <div class="bar"><i id="npBar"></i></div>
-      <div class="btns" style="margin-top:10px">
-        <button class="btn" id="bPP" onclick="togglePause()" disabled>暂停</button>
-        <button class="btn" onclick="songCtl('stop')" disabled id="bStop">停止</button>
+      <div style="flex:1"></div>
+      <button class="btn primary" id="bTiles">开始</button>
+    </div>
+    <div id="tilesWrap">
+      <canvas id="tilesCv" height="420"></canvas>
+      <div class="tilesover" id="tilesOver">
+        <div><b>五列落下，到底线按下去</b>
+        按板上键盘任意一行的同一列都算命中<br>网页琴键、板载键都行</div>
       </div>
     </div>
-
-    <div class="songs" id="songs"></div>
-    <div class="tip" id="songTip">曲子存在 ESP32 的 9MB Flash 里，断电不丢。点列表里的曲子直接播放，播放时可以同时弹琴。</div>
+    <div class="hint">规则：方块中心进入判定线附近按对应列 +1 分，漏掉断连击。
+      列号 = 键盘格号对 5 取余，所以第 1/6/11 格都是第 1 列。</div>
   </div>
 
   <div class="card">
-    <h2>MP3<em id="mp3Info">读取中…</em></h2>
-    <div class="btns" style="margin-bottom:11px">
-      <button class="btn primary" id="bMp3Up" onclick="document.getElementById('mp3In').click()">上传 .mp3 / .wav</button>
-      <button class="btn" onclick="loadMp3()">刷新</button>
-      <input type="file" id="mp3In" accept=".mp3,.wav,.m4a" multiple style="display:none">
-    </div>
-
-    <div class="np">
-      <div class="nptop">
-        <span id="mp3Name">未在播放</span>
-        <span id="mp3Pos">--</span>
+    <h2>音高反应<em>+10 通关 / -5 失败</em></h2>
+    <div class="gamebar">
+      <div class="score">
+        <div><span>得分</span><br><b id="pScore">0</b></div>
+        <div><span>连对</span><br><b id="pStreak">0</b></div>
+        <div><span>最高</span><br><b id="pBest">0</b></div>
       </div>
-      <div class="bar"><i id="mp3Bar"></i></div>
-      <div class="btns" style="margin-top:10px">
-        <button class="btn" onclick="stopMp3()">停止</button>
-        <button class="btn" onclick="loadMp3()">状态</button>
-      </div>
+      <div style="flex:1"></div>
+      <button class="btn primary" id="bPitch">开始</button>
     </div>
+    <div class="pitch">
+      <div id="pTarget">—</div>
+      <div id="pSub">点开始，屏上出一个音，3 秒内按对就得分</div>
+      <div class="tline"><i id="pTime"></i></div>
+      <div class="goalbar"><span>目标 +10</span><span>失败 -5</span></div>
+    </div>
+    <div class="hint">音名按当前八度/大调算，和板上同一格永远是同一个音。
+      按错或超时都 -1。想换难度就调八度和音量以外的参数。</div>
+  </div>
 
-    <div class="songs" id="mp3songs"></div>
-    <div class="tip">
-      放 MP3 时 VS1053 要卸掉实时 MIDI 补丁，<b>这时候弹琴不出声</b>；停止后自动切回，约 1 秒。
-      码流走串口 921600，一首 4 分钟的 128kbps 歌大约 3.8MB。
+</div>
+
+<!-- ============ 设置 ============ -->
+<div class="pane" id="pane-set">
+
+  <div class="card">
+    <h2>联网<em id="netIp">未配置</em></h2>
+    <div class="netgrid">
+      <input type="text" id="netSsid" placeholder="路由器 WiFi 名">
+      <input type="password" id="netPass" placeholder="密码（可留空）">
     </div>
+    <div class="btnrow">
+      <button class="btn primary" id="bNetSave">连接路由器</button>
+      <button class="btn" id="bWebPull">从 GitHub 更新网页</button>
+    </div>
+    <div class="hint" id="netTip">填了路由器就 AP+STA 同时在线：热点 <b>MIDI-Keyboard</b> 永远在，
+      连上路由器后再多一个 IP，两个地址都能打开。</div>
   </div>
 
   <div class="card">
-    <h2>联网<em id="netIp">未连接</em></h2>
-    <div class="row"><label>WiFi</label>
-      <input id="netSsid" placeholder="家里的 WiFi 名" autocomplete="off"
-             style="flex:1;background:#0d1117;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:8px 10px;font-size:13px"></div>
-    <div class="row"><label>密码</label>
-      <input id="netPass" type="password" placeholder="密码" autocomplete="off"
-             style="flex:1;background:#0d1117;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:8px 10px;font-size:13px"></div>
-    <div class="btns" style="margin-top:11px">
-      <button class="btn primary" onclick="netSave()">保存并连接</button>
-      <button class="btn" onclick="netInfo()">查状态</button>
-      <button class="btn" onclick="webPull()">从 GitHub 更新网页</button>
-    </div>
-    <div class="tip" id="netTip">
-      连上路由器后，手机也连同一个 WiFi，用 <code>midi.local</code> 或路由器分的 IP 打开本页，
-      这样既能控制键盘又能上网。热点 <code>192.168.4.1</code> 照旧可用。
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>调试</h2>
-    <div class="btns" style="margin-bottom:11px">
-      <button class="btn" onclick="sendHello()">握手 HELLO</button>
-      <button class="btn" onclick="clearLog()">清空日志</button>
+    <h2>调试<em>看协议在跑什么</em></h2>
+    <div class="btnrow" style="margin:0 0 10px">
+      <button class="btn" id="bHello">握手 HELLO</button>
+      <button class="btn" id="bStatus">查状态</button>
+      <button class="btn ghost" id="bClear">清空日志</button>
     </div>
     <div id="logtxt"></div>
   </div>
 
   <div class="card">
-    <h2>使用说明</h2>
-    <div class="note">
-      <b>1. 先让硬件和网页对上</b>
+    <h2>说明</h2>
+    <details open><summary>怎么开始</summary>
       <ul>
-        <li>手机连热点 <code>MIDI-Keyboard</code>，密码 <code>midi123456</code>，浏览器开 <code>http://192.168.4.1</code>。</li>
-        <li>右上角三个灯全绿才算通：<b>WiFi</b>=热点连上，<b>连接</b>=WebSocket 通了，<b>STM32</b>=两秒内收到过主板数据。</li>
-        <li>板上要单独供电（Type-C），跟 STM32 只共地。从 Blue Pill 取电会掉压重启。</li>
+        <li>通电直接进弹奏，没有菜单，不用按 K1~K4。</li>
+        <li>手机连 <b>MIDI-Keyboard / midi123456</b>，开 <b>192.168.4.1</b>。连了路由器后还能用路由器那个 IP。</li>
+        <li>板上 3×5 全是琴键，和网页琴键完全等价，可以一起按。</li>
       </ul>
-      <b>2. 上电就能弹</b>
+    </details>
+    <details><summary>音名为什么和板子对得上</summary>
       <ul>
-        <li>录制/回放那一套已经删掉了，<b>不再需要按 K1~K4 选模式</b>，通电直接进弹奏。</li>
-        <li>板上 3×5 键盘的第一行和其余两行现在都是琴键，没有"菜单键"了。</li>
-        <li>手机上点下面的琴键，和手按板子完全等价，可以一起用。</li>
+        <li>硬件算音高用 <b>12×八度 + 大调 + 音阶偏移</b>，15 个键是一个大调音阶，没有半音。</li>
+        <li>网页发的不是音高，是"第几格"，由 STM32 现算，所以八度/大调一改两边一起变。</li>
+        <li>想弹半音就改大调，比如改成 <b>Db</b>，原来的 C 位置就变 Db。</li>
       </ul>
-      <b>3. 音名为什么和板子对得上</b>
+    </details>
+    <details><summary>屏上和网页怎么对应</summary>
       <ul>
-        <li>硬件算音高用的是 <code>12×八度 + 大调 + 音阶偏移</code>，15 个键是一个大调音阶，没有半音。</li>
-        <li>网页发的不是写死的音高，而是"第几格"，由 STM32 用同一个函数现算，所以<b>八度、大调一改，两边一起变</b>，同一格永远是同一个音。</li>
-        <li>想弹半音（黑键）只能靠改调式：比如把大调改成 <code>Db</code>，原来的 C 位置就变成 Db 了。</li>
+        <li>OLED 第 1 页 = 上面「旋钮 1 页」：乐器、八度、大调、音量，加一行状态。</li>
+        <li>OLED 第 2 页 = 「旋钮 2 页」：延音、表情、混响、合唱、调制，五行对位。</li>
+        <li>OLED 光标那条横线 = 这里标题里的「光标在 第X页 XX」。</li>
       </ul>
-      <b>4. 两个旋钮怎么用</b>
+    </details>
+    <details><summary>卡住了怎么办</summary>
       <ul>
-        <li>旋钮上写的两页就是这里的两张卡：第 1 页管<b>乐器 / 八度 / 大调 / 音量</b>，第 2 页管<b>延音 / 表情 / 混响 / 合唱 / 调制</b>。</li>
-        <li>板上：<b>按下</b>编码器切档位（光标会在行间跳），<b>转</b>编码器改数值。网页拖滑块是等价的，改完立刻回读真值。</li>
-        <li><b>音量是旋钮 1 的第 4 档</b>：按编码器把光标切到「音量」那一行，转一格 ±6。
-          它走 SCI_VOL，是芯片级总音量，网页那根滑块和它改的是同一个值，
-          谁改完都会立刻回读，OLED 第 1 页第 4 行跟着变。</li>
-        <li>OLED 第 1 页最后一行：放曲子时显示 <code>PLAY 45%</code>，弹琴时显示刚按下的音名（比如 <code>音:C4</code>）。
-          网页那边对应的是顶部进度条和琴键亮灯 —— 同一份信息，两种显示。</li>
+        <li>一直显示「待机」：STM32 没上报，按「握手 HELLO」；还不行查接线和共地。</li>
+        <li>曲库显示「文件系统未挂载」：烧录分区没选 <b>3MB APP / 9MB FATFS</b>。</li>
+        <li>日志全是 CRC 错：波特率或接线，检查 PB10→GPIO17、PB11←GPIO18 有没有交叉。</li>
+        <li>网页打不开：先看串口有没有 <code>[WEB] 请求网页</code>。没有就是手机没连上热点。</li>
       </ul>
-      <b>5. 屏上和网页怎么一一对应</b>
-      <ul>
-        <li>OLED 第 1 页 = 上面「旋钮 1 页」那张卡：乐器、八度、大调、音量，外加一行状态。</li>
-        <li>OLED 第 2 页 = 上面「旋钮 2 页」那张卡：延音、表情、混响、合唱、调制，五行一一对位。</li>
-        <li>OLED 上那条闪的横线 = 网页标题里说的「OLED 光标在 第X页 XX」，指的是同一个档位。</li>
-      </ul>
-      <b>6. 放曲子（曲库）</b>
-      <ul>
-        <li>点「上传 .mid」选文件，手机里的 MIDI 会直接存进 ESP32 的 9MB Flash，<b>断电不丢</b>。可以一次选多首。</li>
-        <li>点列表里的曲名就开始放。放在 ESP32 上跑，<b>手机锁屏、退出网页都不影响</b>，只要板子还通着电。</li>
-        <li>放的时候照样能弹琴：曲子走 MIDI 通道 1~15，你手上那 15 个键走通道 0，互不打架。</li>
-        <li>.mid 里的乐器切换（Program Change）会一起还原，所以一首曲子能同时有小提琴和鼓。</li>
-        <li>放不了通常是文件不是标准 MIDI（比如 .midi 但内容是别的格式），日志里会写「解析失败」。</li>
-      </ul>
-      <b>7. 卡住了怎么办</b>
-      <ul>
-        <li>网页一直显示「待机」：STM32 还没上报界面，按一下「握手 HELLO」；还不行就查接线和共地。</li>
-        <li>曲库上方写「文件系统未挂载」：烧录时分区方案没选 <code>3MB APP / 9MB FATFS</code>，重选再烧一次。</li>
-        <li>日志里全是 <code>CRC 错</code>：多半是波特率或接线问题，检查 PB10→GPIO17、PB11←GPIO18 有没有交叉、有没有共地。</li>
-      </ul>
-    </div>
+    </details>
   </div>
+
 </div>
 
+</div><!-- /wrap -->
+
 <script>
-/* ---------------------------------------------------------------------------
- *  协议常量（必须与 STM32 的 link.h 完全一致）
- * ------------------------------------------------------------------------- */
+/* =========================================================================
+ *  协议（必须与 STM32 的 link.h 一致）
+ * ======================================================================= */
 const SOF1 = 0xA5, SOF2 = 0x5A, VER = 0x01;
 const T = {
-  0x01:'MIDI_RAW', 0x02:'NOTE', 0x03:'PARAM_SET', 0x04:'PARAM_RPT',
-  0x05:'STATE', 0x07:'KEY_NOTE', 0x09:'UI_STATE', 0x0A:'PLAYER',
-  0x0B:'HELLO', 0x0C:'DIAG', 0x0D:'CH_PROG', 0x0E:'PANIC', 0x7F:'ACK'
+  0x01:'MIDI_RAW',0x02:'NOTE',0x03:'PARAM_SET',0x04:'PARAM_RPT',0x05:'STATE',
+  0x07:'KEY_NOTE',0x09:'UI_STATE',0x0A:'PLAYER',0x0B:'HELLO',0x0C:'DIAG',
+  0x0D:'CH_PROG',0x0E:'PANIC',0x7F:'ACK'
 };
-const P = { INSTRUMENT:0, OCTAVE:1, MAJOR:2, DAMPER:3, MODULATION:4,
-            REVERB:5, CHORUS:6, EXPRESSION:7, VOLUME:8 };
+const P = {INSTRUMENT:0,OCTAVE:1,MAJOR:2,DAMPER:3,MODULATION:4,REVERB:5,CHORUS:6,EXPRESSION:7,VOLUME:8};
 
-/* ---------------------------------------------------------------------------
- *  CRC8：poly 0x07，init 0x00，覆盖 VER..PAYLOAD（不含 A5 5A，不含 CRC 本身）
- * ------------------------------------------------------------------------- */
-function crc8(bytes){
-  let c = 0;
-  for (let i = 0; i < bytes.length; i++){
-    c ^= bytes[i];
-    for (let b = 0; b < 8; b++){
-      c = (c & 0x80) ? (((c << 1) ^ 0x07) & 0xFF) : ((c << 1) & 0xFF);
-    }
-  }
+function crc8(b){
+  let c=0;
+  for(let i=0;i<b.length;i++){ c^=b[i]; for(let k=0;k<8;k++) c=(c&0x80)?(((c<<1)^0x07)&0xFF):((c<<1)&0xFF); }
   return c;
 }
-
-/* 组帧：A5 5A | VER | TYPE | SEQ | LEN | PAYLOAD... | CRC8 */
-let seq = 0;
-function build(type, payload){
-  payload = payload || [];
-  const body = [VER, type, seq++ & 0xFF, payload.length].concat(payload);
-  return new Uint8Array([SOF1, SOF2].concat(body, [crc8(body)]));
+let seq=0;
+function build(type,pay){
+  pay=pay||[];
+  const body=[VER,type,seq++&0xFF,pay.length].concat(pay);
+  return new Uint8Array([SOF1,SOF2].concat(body,[crc8(body)]));
 }
-
-/* 拆帧：找 A5 5A，按 LEN 取整帧，CRC 不对就丢一个字节重找 */
-let rxBuf = [];
+let rxBuf=[];
 function feed(bytes){
-  for (let i = 0; i < bytes.length; i++) rxBuf.push(bytes[i]);
-
-  while (rxBuf.length >= 2){
-    if (rxBuf[0] !== SOF1 || rxBuf[1] !== SOF2){ rxBuf.shift(); continue; }
-    if (rxBuf.length < 7) break;
-
-    const len   = rxBuf[5];
-    const total = 7 + len;
-    if (rxBuf.length < total) break;
-
-    const frame = rxBuf.slice(0, total);
-    const calc  = crc8(frame.slice(2, 2 + 4 + len));
-
-    if (calc !== frame[total - 1]){
-      log('er', 'CRC 错，丢弃 1 字节重找');
-      rxBuf.shift();
-      continue;
-    }
-
-    rxBuf.splice(0, total);
-    onFrame(frame[3], Array.from(frame.slice(6, 6 + len)));
+  for(let i=0;i<bytes.length;i++) rxBuf.push(bytes[i]);
+  while(rxBuf.length>=2){
+    if(rxBuf[0]!==SOF1||rxBuf[1]!==SOF2){ rxBuf.shift(); continue; }
+    if(rxBuf.length<7) break;
+    const len=rxBuf[5], total=7+len;
+    if(rxBuf.length<total) break;
+    const fr=rxBuf.slice(0,total);
+    if(crc8(fr.slice(2,2+4+len))!==fr[total-1]){ log('er','CRC 错，丢弃 1 字节重找'); rxBuf.shift(); continue; }
+    rxBuf.splice(0,total);
+    onFrame(fr[3],Array.from(fr.slice(6,6+len)));
   }
 }
 
-/* ---------------------------------------------------------------------------
- *  音名 / 乐器名 / 大调名  —— 全部与 STM32 侧的表保持一致
- * ------------------------------------------------------------------------- */
-const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-/* 大调音阶（全全半全全全半），15 个键跨两个八度多一个音 */
-const SCALE = [0,2,4,5,7,9,11,12,14,16,17,19,21,23,24];
-/* 与 MENU.c 的 Major_Name_Collection 顺序一致 */
-const MAJOR_NAMES = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
-/* 与 MENU.c 的 Instrument_Collection 完全一致（下标 0 就是"1大钢琴"） */
-const INST_NAMES = [
+/* =========================================================================
+ *  音名表（与固件同序）
+ * ======================================================================= */
+const NOTE_NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const SCALE=[0,2,4,5,7,9,11,12,14,16,17,19,21,23,24];
+const MAJOR_NAMES=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+const OCT_NAMES=['C-1','C0','C1','C2','C3','C4','C5','C6','C7'];
+const INST_NAMES=[
 "1大钢琴","2明亮大钢琴","3电钢琴","4酒吧钢琴","5罗德电钢琴","6合唱电钢琴","7羽管键琴","8击弦古钢琴",
 "9钢片琴","10钟琴","11音乐盒","12颤音琴","13马林巴","14木琴","15管钟","16扬琴",
 "17拉杆风琴","18打击风琴","19摇滚风琴","20教堂管风琴","21簧风琴","22手风琴","23口琴","24探戈手风琴",
@@ -396,733 +548,719 @@ const INST_NAMES = [
 "113铃鼓","114阿果果","115钢鼓","116木鱼","117太鼓","118旋律通鼓","119合成鼓","120反向钹",
 "121吉他滑弦噪声","122呼吸噪声","123海岸声","124鸟鸣","125电话铃声","126直升机声","127鼓掌声","128枪声"
 ];
-/* 八度 → 该八度起音（和 MENU.c 的 Octave_Name 一致：5 = C4 = 中央 C） */
-const OCT_NAMES = ['C-1','C0','C1','C2','C3','C4','C5','C6','C7'];
 
-/* 当前的硬件真值，全部由 PARAM_RPT 回读，不自己猜 */
-let pIns = 0, pOct = 5, pMaj = 0, pVol = 125;
-let pDam = 0, pExp = 120, pRev = 0, pCho = 0, pMod = 0;
+let pIns=0,pOct=5,pMaj=0,pVol=125,pDam=0,pExp=120,pRev=0,pCho=0,pMod=0;
+function noteOf(i){ return 12*pOct + pMaj + SCALE[i]; }
+function noteName(n){ return NOTE_NAMES[n%12] + (Math.floor(n/12)-1); }
 
-function noteOf(idx){ return 12 * pOct + pMaj + SCALE[idx]; }
-function noteName(n){ return NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1); }
+/* =========================================================================
+ *  Tab
+ * ======================================================================= */
+document.querySelectorAll('.tabs button').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.tabs button').forEach(function(x){x.classList.remove('on')});
+    b.classList.add('on');
+    document.querySelectorAll('.pane').forEach(function(p){p.classList.remove('on')});
+    document.getElementById('pane-'+b.dataset.tab).classList.add('on');
+    if(b.dataset.tab==='game'){ resizeTiles(); }
+  });
+});
 
-/* ---------------------------------------------------------------------------
- *  琴键：15 格，index = 行*5 + 列，和硬件扫描顺序一致
- *  发的不是绝对音高，而是"第几格"，由 STM32 用同一套公式现算
- * ------------------------------------------------------------------------- */
-const keyEls = [];
-
+/* =========================================================================
+ *  琴键
+ * ======================================================================= */
+const keyEls=[];
 function buildKeys(){
-  const box = document.getElementById('keys');
-  box.innerHTML = '';
-  keyEls.length = 0;
-
-  for (let i = 0; i < 15; i++){
-    const k = document.createElement('div');
-    k.className = 'key';
-    k.innerHTML = '<b></b><s></s>';
-
-    const down = function(e){
-      e.preventDefault();
-      if (k.classList.contains('press')) return;
-      k.classList.add('press');
-      sendKeyNote(i, 100, 1);
-    };
-    const up = function(e){
-      e.preventDefault();
-      if (!k.classList.contains('press')) return;
-      k.classList.remove('press');
-      sendKeyNote(i, 0, 0);
-    };
-
-    k.addEventListener('pointerdown', down);
-    k.addEventListener('pointerup', up);
-    k.addEventListener('pointercancel', up);
-    k.addEventListener('pointerleave', up);
-
-    box.appendChild(k);
-    keyEls.push(k);
+  const box=document.getElementById('keys');
+  box.innerHTML=''; keyEls.length=0;
+  for(let i=0;i<15;i++){
+    const k=document.createElement('div');
+    k.className='key';
+    k.innerHTML='<b></b><s></s>';
+    const down=function(e){ e.preventDefault(); if(k.classList.contains('press')) return;
+      k.classList.add('press'); sendKeyNote(i,100,1); emitKey(i,1); };
+    const up=function(e){ e.preventDefault(); if(!k.classList.contains('press')) return;
+      k.classList.remove('press'); sendKeyNote(i,0,0); emitKey(i,0); };
+    k.addEventListener('pointerdown',down);
+    k.addEventListener('pointerup',up);
+    k.addEventListener('pointercancel',up);
+    k.addEventListener('pointerleave',up);
+    box.appendChild(k); keyEls.push(k);
   }
   refreshKeys();
 }
-
-/* 音名随八度/大调重算 —— 这一步就是"和硬件对齐"的关键 */
 function refreshKeys(){
-  for (let i = 0; i < 15; i++){
-    const n = noteOf(i);
-    keyEls[i].querySelector('b').textContent = noteName(n);
-    keyEls[i].querySelector('s').textContent = i + 1;
+  for(let i=0;i<15;i++){
+    keyEls[i].querySelector('b').textContent=noteName(noteOf(i));
+    keyEls[i].querySelector('s').textContent=i+1;
   }
-  document.getElementById('keyInfo').textContent =
-    MAJOR_NAMES[pMaj] + ' 大调 · 八度 ' + pOct + ' (' + OCT_NAMES[pOct] + ')';
-
-  markKeys();          /* 换八度后"哪一格对应哪个音"变了，高亮要重算 */
-
-  /* 越界提示：八度 7 + 高把位有可能冲过 127 */
-  let bad = 0;
-  for (let i = 0; i < 15; i++) if (noteOf(i) > 127) bad++;
-  const tip = document.getElementById('keyTip');
-  if (bad > 0){
-    tip.textContent = '注意：当前八度/大调下有 ' + bad +
-      ' 个键超出 MIDI 音域（>127），板上按也不会出声，往下调一个八度即可。';
-  } else {
-    tip.textContent = '音名跟着硬件的八度/大调实时变，和板上同一格永远是同一个音。' +
-      '自动演奏时，正在响的音会把对应格点亮（绿框）——音高不在这一屏的 15 个音里就不亮。';
-  }
-}
-
-/* ---------------------------------------------------------------------------
- *  自动演奏的灯：ESP32 把"正在响哪些音"（绝对 MIDI 号）推过来，
- *  这里换算成"第几格"再点亮。曲子音高不在当前 15 格里就不亮，
- *  所以放曲子时把八度调到和曲子一致，灯才连得上。
- * ------------------------------------------------------------------------- */
-let lastAct = [];
-
-function markKeys(){
-  if (!keyEls.length) return;
-  for (let i = 0; i < 15; i++){
-    keyEls[i].classList.toggle('auto', lastAct.indexOf(noteOf(i)) >= 0);
-  }
-}
-
-function applyNotes(a){
-  lastAct = Array.isArray(a) ? a : [];
+  document.getElementById('keyInfo').textContent=
+    MAJOR_NAMES[pMaj]+' 大调 · 八度 '+pOct+' ('+OCT_NAMES[pOct]+')';
   markKeys();
+  let bad=0; for(let i=0;i<15;i++) if(noteOf(i)>127) bad++;
+  document.getElementById('keyTip').textContent = bad>0
+    ? '注意：当前八度/大调下有 '+bad+' 个键超出 MIDI 音域（>127），板上按也不出声，降一个八度即可。'
+    : '按板上键盘、点这里、用游戏判定，走的是同一套"第几格"。自动演奏时正在响的音会亮绿框。';
 }
+let lastAct=[];
+function markKeys(){
+  if(!keyEls.length) return;
+  for(let i=0;i<15;i++) keyEls[i].classList.toggle('auto', lastAct.indexOf(noteOf(i))>=0);
+}
+function applyNotes(a){ lastAct=Array.isArray(a)?a:[]; markKeys(); }
 
-/* ---------------------------------------------------------------------------
- *  收到一帧
- * ------------------------------------------------------------------------- */
-let lastRxTs = 0;
+/* =========================================================================
+ *  收帧
+ * ======================================================================= */
+let lastRxTs=0, curPage=1, curCursor=0, curFlags=0, curScreen=0;
+const CURSOR_NAME={1:['乐器','八度','大调','音量'],2:['延音','表情','混响','合唱','调制']};
+const SCR={0:{n:'待机',h:'等 STM32 上报界面…'},8:{n:'弹奏中',h:'按琴键、按板上键盘都能弹'}};
 
-function onFrame(type, pl){
-  lastRxTs = Date.now();
-  setDot('dStm', true);
-
-  let desc = '';
-  switch (type){
-    case 0x04: /* PARAM_RPT：9 个参数，顺序同 LINK_P_xxx */
-      pIns = pl[0]; pOct = pl[1]; pMaj = pl[2]; pDam = pl[3];
-      pMod = pl[4]; pRev = pl[5]; pCho = pl[6]; pExp = pl[7]; pVol = pl[8];
+function onFrame(type,pl){
+  lastRxTs=Date.now(); setDot('dStm',true);
+  let desc='';
+  switch(type){
+    case 0x04:
+      pIns=pl[0];pOct=pl[1];pMaj=pl[2];pDam=pl[3];
+      pMod=pl[4];pRev=pl[5];pCho=pl[6];pExp=pl[7];pVol=pl[8];
       syncParams();
-      desc = '音量=' + pVol + ' 八度=' + pOct + ' 大调=' + MAJOR_NAMES[pMaj] +
-             ' 乐器=' + (INST_NAMES[pIns] || pIns);
+      desc='音量='+pVol+' 八度='+pOct+' 大调='+MAJOR_NAMES[pMaj]+' 乐器='+(INST_NAMES[pIns]||pIns);
       break;
-
-    case 0x05: /* STATE：只剩 MODE 一个字节（录制删了，TICK/TIME 跟着去掉了） */
-      desc = '模式=' + modeName(pl[0]);
-      break;
-
-    case 0x09: /* UI_STATE：SCREEN, PAGE, CURSOR, FLAGS */
-      updateUiState(pl);
-      desc = '界面=' + scrName(pl[0]);
-      break;
-
-    case 0x0A: /* PLAYER：ESP32 自己发的回环，说明 STM32 收到播放状态了 */
-      desc = '播放状态 ' + ['停止','播放中','暂停'][pl[0]] + ' ' + pl[1] + '%';
-      break;
-
-    case 0x0C: /* DIAG */
-      desc = 'OLED ' + (pl[0] ? '在线' : '离线');
-      break;
-
-    case 0x7F: /* ACK */
-      desc = '应答 ' + (T[pl[0]] || ('0x' + pl[0].toString(16))) +
-             ' → ' + (pl[1] === 0 ? '成功' : '失败');
-      break;
-
-    default:
-      desc = '';
+    case 0x05: desc='模式='+(pl[0]===0x21?'仅弹奏':'0x'+pl[0].toString(16)); break;
+    case 0x07: emitKey(pl[0],pl[2]?1:0); return;   /* 物理按键：不进日志，直接喂游戏 */
+    case 0x09: updateUiState(pl); desc='界面='+(SCR[pl[0]]||SCR[0]).n; break;
+    case 0x0A: desc='播放 '+(['停止','播放中','暂停'][pl[0]])+' '+pl[1]+'%'; break;
+    case 0x0C: desc='OLED '+(pl[0]?'在线':'离线'); break;
+    case 0x7F: desc='应答 '+(T[pl[0]]||pl[0])+' → '+(pl[1]===0?'成功':'失败'); break;
+    default: desc='';
   }
-  /* KEY_NOTE 是高频帧，不写日志，否则弹一首曲子日志就爆了 */
-  if (type !== 0x07) log('rx', (T[type] || ('0x' + type.toString(16))) + (desc ? '  ' + desc : ''));
+  log('rx',(T[type]||('0x'+type.toString(16)))+(desc?'  '+desc:''));
 }
-
-function modeName(m){
-  return {0:'未选', 0x11:'仅录制', 0x12:'录制+回放', 0x21:'仅弹奏', 0x22:'弹奏+回放'}[m] || ('0x' + m.toString(16));
-}
-
-/* ---------------------------------------------------------------------------
- *  界面同步：SCREEN 决定这一屏显示什么、K1~K5 分别是什么
- * ------------------------------------------------------------------------- */
-const SCR = {
-  0:{n:'待机',   h:'等 STM32 上报界面…'},
-  8:{n:'弹奏中', h:'按琴键、按板上键盘都能弹'}
-};
-
-/* PAGE/CURSOR 对应 OLED 上闪烁光标停在旋钮的哪一档 */
-const CURSOR_NAME = { 1:['乐器','八度','大调'], 2:['延音','表情','混响','合唱','调制'] };
-
-let curScreen = 0;
-let curPage = 1, curCursor = 0, curFlags = 0;
-
-function scrName(s){ return (SCR[s] || SCR[0]).n; }
 
 function updateUiState(pl){
-  curScreen = pl[0] || 0;
-  curPage   = pl[1] || 1;
-  curCursor = pl[2] || 0;
-  curFlags  = pl[3] || 0;
+  curScreen=pl[0]||0; curPage=pl[1]||1; curCursor=pl[2]||0; curFlags=pl[3]||0;
+  const sc=SCR[curScreen]||SCR[0];
+  const names=CURSOR_NAME[curPage]||[];
+  const cn=names[curCursor]||'';
+  document.getElementById('scrName').textContent=sc.n;
+  document.getElementById('scrPage').textContent='P'+curPage+(cn?' · '+cn:'');
+  document.getElementById('scrHint').textContent=sc.h;
 
-  const sc = SCR[curScreen] || SCR[0];
-  const names = CURSOR_NAME[curPage] || [];
-  const cn = names[curCursor] || '';
-
-  document.getElementById('scrName').textContent = sc.n;
-  document.getElementById('scrHint').textContent =
-    sc.h + (cn && curScreen === 8 ? '　｜ OLED 光标在 第' + curPage + '页 ' + cn : '');
+  const playing=!!(curFlags&1), paused=!!(curFlags&2);
+  const w=document.getElementById('scrProgWrap');
+  if(playing||paused){
+    w.style.display='block';
+    /* 两套进度别混：MP3 是"字节/总字节"，MIDI 是"毫秒/总毫秒" */
+    let pct=0;
+    if(mp3Playing) pct = mp3Dur ? (mp3Pos*100/mp3Dur) : 0;
+    else pct = plTotMs ? (plPosMs*100/plTotMs) : 0;
+    document.getElementById('scrProg').style.width=Math.max(0,Math.min(100,pct))+'%';
+  }else{
+    w.style.display='none';
+  }
 }
 
-/* ---------------------------------------------------------------------------
- *  参数同步：STM32 一上报就把所有滑块/开关刷成真值
- * ------------------------------------------------------------------------- */
-const uiMap = [
-  ['sIns','vIns', function(){ return pIns; }, function(v){ return INST_NAMES[v] || v; }],
-  ['sOct','vOct', function(){ return pOct; }, function(v){ return v + ' (' + OCT_NAMES[v] + ')'; }],
-  ['sMaj','vMaj', function(){ return pMaj; }, function(v){ return MAJOR_NAMES[v] + ' 大调'; }],
-  ['sExp','vExp', function(){ return pExp; }, function(v){ return v; }],
-  ['sRev','vRev', function(){ return pRev; }, function(v){ return v; }],
-  ['sCho','vCho', function(){ return pCho; }, function(v){ return v; }],
-  ['sMod','vMod', function(){ return pMod; }, function(v){ return v; }],
-  ['sVol','vVol', function(){ return pVol; }, function(v){ return v; }]
+/* =========================================================================
+ *  参数同步
+ * ======================================================================= */
+const uiMap=[
+  ['sIns','vIns',()=>pIns,v=>INST_NAMES[v]||v],
+  ['sOct','vOct',()=>pOct,v=>v+' ('+OCT_NAMES[v]+')'],
+  ['sMaj','vMaj',()=>pMaj,v=>MAJOR_NAMES[v]+' 大调'],
+  ['sExp','vExp',()=>pExp,v=>v],
+  ['sRev','vRev',()=>pRev,v=>v],
+  ['sCho','vCho',()=>pCho,v=>v],
+  ['sMod','vMod',()=>pMod,v=>v],
+  ['sVol','vVol',()=>pVol,v=>v]
 ];
-
 function syncParams(){
   uiMap.forEach(function(m){
-    const el = document.getElementById(m[0]);
-    const lb = document.getElementById(m[1]);
-    const v  = m[2]();
-    if (el && document.activeElement !== el) el.value = v;
-    if (lb) lb.textContent = m[3](v);
+    const el=document.getElementById(m[0]), lb=document.getElementById(m[1]);
+    const v=m[2]();
+    if(el&&document.activeElement!==el) el.value=v;
+    if(lb) lb.textContent=m[3](v);
   });
-
-  const bd = document.getElementById('bDam');
-  bd.classList.toggle('on', !!pDam);
-  document.getElementById('vDam').textContent = pDam ? '开启' : '关闭';
-
-  refreshKeys();      /* 八度/大调变了，琴键音名要跟着变 */
+  pDam=+pDam;
+  const bd=document.getElementById('bDam');
+  bd.classList.toggle('on',!!pDam);
+  bd.textContent=pDam?'开启':'关闭';
+  document.getElementById('vDam').textContent=pDam?'开启':'关闭';
+  refreshKeys();
 }
 
-/* ---------------------------------------------------------------------------
- *  日志
- * ------------------------------------------------------------------------- */
-const logBox = document.getElementById('logtxt');
-
-function log(kind, msg){
-  const d = new Date();
-  const t = String(d.getMinutes()).padStart(2,'0') + ':' +
-            String(d.getSeconds()).padStart(2,'0') + '.' +
-            String(d.getMilliseconds()).padStart(3,'0');
-  const line = document.createElement('div');
-  line.className = kind;
-  line.textContent = t + '  ' + msg;
+/* =========================================================================
+ *  日志 + 状态灯
+ * ======================================================================= */
+const logBox=document.getElementById('logtxt');
+function log(kind,msg){
+  if(!logBox) return;
+  const d=new Date();
+  const t=String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')+'.'+String(d.getMilliseconds()).padStart(3,'0');
+  const line=document.createElement('div');
+  line.className=kind; line.textContent=t+'  '+msg;
   logBox.appendChild(line);
-  while (logBox.childNodes.length > 260) logBox.removeChild(logBox.firstChild);
-  logBox.scrollTop = logBox.scrollHeight;
+  while(logBox.childNodes.length>260) logBox.removeChild(logBox.firstChild);
+  logBox.scrollTop=logBox.scrollHeight;
 }
+function clearLog(){ logBox.innerHTML=''; }
+function setDot(id,ok){ const el=document.getElementById(id); if(!el) return; el.classList.toggle('on',!!ok); el.classList.toggle('err',!ok); }
 
-function clearLog(){ logBox.innerHTML = ''; }
-
-/* ---------------------------------------------------------------------------
+/* =========================================================================
  *  WebSocket
- * ------------------------------------------------------------------------- */
-let ws = null, wsReady = false, retry = 0;
-
+ * ======================================================================= */
+let ws=null,wsReady=false,retry=0;
 function connect(){
-  const host = location.hostname || '192.168.4.1';
-  ws = new WebSocket('ws://' + host + ':81/');
-  ws.binaryType = 'arraybuffer';
-
-  ws.onopen = function(){
-    wsReady = true; retry = 0;
-    setDot('dWs', true);
-    log('tx', 'WebSocket 已连接 → ' + host + ':81');
-    sendHello();
-  };
-
-  ws.onclose = function(){
-    wsReady = false;
-    setDot('dWs', false);
-    retry = Math.min(retry + 1, 6);
-    const wait = 400 * retry;
-    log('er', 'WebSocket 断开，' + wait + 'ms 后重连');
-    setTimeout(connect, wait);
-  };
-
-  ws.onerror = function(){ /* onclose 会跟着来 */ };
-
-  ws.onmessage = function(ev){
-    if (ev.data instanceof ArrayBuffer) { feed(new Uint8Array(ev.data)); return; }
-    if (ev.data === 'P') return;                  /* 心跳回包 */
-
-    /* 文本帧是 ESP32 推的曲库状态（播放器在它那边跑，进度只能它说了算） */
-    try {
-      const o = JSON.parse(ev.data);
-      if (o && o.pl) applyPlayer(o.pl);
-      if (o && o.act) applyNotes(o.act);   /* 正在响的音 → 点亮对应琴键 */
-    } catch (e) { /* 不是 JSON 就忽略 */ }
+  const host=location.hostname||'192.168.4.1';
+  ws=new WebSocket('ws://'+host+':81/');
+  ws.binaryType='arraybuffer';
+  ws.onopen=function(){ wsReady=true;retry=0;setDot('dWs',true);log('tx','WebSocket 已连接 → '+host+':81');sendHello(); };
+  ws.onclose=function(){ wsReady=false;setDot('dWs',false);retry=Math.min(retry+1,6);const w=400*retry;log('er','WebSocket 断开，'+w+'ms 后重连');setTimeout(connect,w); };
+  ws.onerror=function(){};
+  ws.onmessage=function(ev){
+    if(ev.data instanceof ArrayBuffer){ feed(new Uint8Array(ev.data)); return; }
+    if(ev.data==='P') return;
+    try{ const o=JSON.parse(ev.data);
+      if(o&&o.pl) applyPlayer(o.pl);
+      if(o&&o.act) applyNotes(o.act);
+    }catch(e){}
   };
 }
+function send(bytes){ if(!wsReady){ log('er','还没连上，发送被丢弃'); return false; } ws.send(bytes); return true; }
+function sendHello(){ if(send(build(0x0B,[]))) log('tx','HELLO'); }
+function sendParam(id,v){ if(send(build(0x03,[id,v]))) log('tx','PARAM_SET #'+id+'='+v); }
+function sendKeyNote(idx,vel,on){ send(build(0x07,[idx,vel,on?1:0])); }
 
-function send(bytes){
-  if (!wsReady){ log('er', '还没连上，发送被丢弃'); return false; }
-  ws.send(bytes);
-  return true;
-}
-
-/* ---------------------------------------------------------------------------
- *  业务动作
- * ------------------------------------------------------------------------- */
-function sendHello(){
-  if (send(build(0x0B, []))) log('tx', 'HELLO');
-}
-
-function sendParam(id, value){
-  if (send(build(0x03, [id, value]))) log('tx', 'PARAM_SET  #' + id + ' = ' + value);
-}
-
-/* 按"第几格"发声：音高交给 STM32 算，网页只负责位置和力度 */
-function sendKeyNote(idx, vel, on){
-  send(build(0x07, [idx, vel, on ? 1 : 0]));
-}
-
-/* ---------------------------------------------------------------------------
- *  曲库：文件列表 / 上传 / 播放控制
- *  这几个接口走 HTTP，不占 WebSocket —— 传个几百 KB 的 .mid 时不会把
- *  实时弹奏的通道堵死。
- * ------------------------------------------------------------------------- */
-let songList = [];
-let curSong = '';
-let plState = 0;          /* 0=停 1=播 2=暂停 */
-let plTotMs = 0, plPosMs = 0;
-
-function fmtMs(ms){
-  if (!ms || ms < 0) return '--:--';
-  const s = Math.floor(ms / 1000);
-  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-}
-
-function fmtSize(n){
-  if (n < 1024) return n + ' B';
-  if (n < 1048576) return (n / 1024).toFixed(1) + ' K';
-  return (n / 1048576).toFixed(1) + ' M';
-}
+/* =========================================================================
+ *  曲库 / 上传
+ * ======================================================================= */
+let songList=[],curSong='',plState=0,plTotMs=0,plPosMs=0;
+function fmtMs(ms){ if(!ms||ms<0) return '--:--'; const s=Math.floor(ms/1000); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+function fmtSec(s){ if(!s||s<0) return '--:--'; s=Math.floor(s); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+function fmtSize(n){ if(!n) return '0 B'; if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(1)+' K'; return (n/1048576).toFixed(1)+' M'; }
+function post(url){ return fetch(url,{method:'POST'}).then(r=>r.json()); }
 
 function loadSongs(){
-  fetch('/api/list').then(r => r.json()).then(function(j){
-    if (!j.ok) return;
-    songList = j.files || [];
-
-    document.getElementById('fsInfo').textContent =
-      fmtSize(j.free) + ' 可用' + (j.fs ? '' : '（文件系统未挂载）');
-
-    const box = document.getElementById('songs');
-    box.innerHTML = '';
-
-    if (songList.length === 0){
-      box.innerHTML = '<div class="empty">曲库是空的，点上面的「上传 .mid」放几首进来</div>';
-      return;
-    }
-
+  fetch('/api/list').then(r=>r.json()).then(function(j){
+    if(!j.ok) return;
+    songList=j.files||[];
+    document.getElementById('fsInfo').textContent=fmtSize(j.free)+' 可用'+(j.fs?'':'（未挂载）');
+    const box=document.getElementById('songs'); box.innerHTML='';
+    if(!songList.length){ box.innerHTML='<div class="empty">曲库是空的，点「上传 .mid」放几首</div>'; return; }
     songList.forEach(function(f){
-      const d = document.createElement('div');
-      d.className = 'song' + (f.n === curSong ? ' on' : '');
-
-      const nm = document.createElement('span');
-      nm.className = 'nm';
-      nm.textContent = f.n.replace(/\.(mid|midi)$/i, '');
-
-      const sz = document.createElement('span');
-      sz.className = 'sz';
-      sz.textContent = fmtSize(f.s);
-
-      const del = document.createElement('button');
-      del.className = 'del';
-      del.textContent = '×';
-      del.title = '删除';
-      del.addEventListener('click', function(e){
-        e.stopPropagation();
-        if (!confirm('删掉《' + f.n + '》？')) return;
-        post('/api/del?n=' + encodeURIComponent(f.n)).then(loadSongs);
-      });
-
-      d.addEventListener('click', function(){ playSong(f.n); });
-
+      const d=document.createElement('div');
+      d.className='item'+(f.n===curSong?' on':'');
+      const nm=document.createElement('span'); nm.className='nm';
+      nm.textContent=f.n.replace(/\.(mid|midi)$/i,'');
+      const sz=document.createElement('span'); sz.className='sz'; sz.textContent=fmtSize(f.s);
+      const del=document.createElement('button'); del.textContent='×'; del.title='删除';
+      del.addEventListener('click',function(e){ e.stopPropagation();
+        if(!confirm('删掉《'+f.n+'》？')) return;
+        post('/api/del?n='+encodeURIComponent(f.n)).then(loadSongs); });
+      d.addEventListener('click',function(){ playSong(f.n); });
       d.appendChild(nm); d.appendChild(sz); d.appendChild(del);
       box.appendChild(d);
     });
-  }).catch(function(e){ log('er', '读取曲库失败：' + e); });
-}
-
-function post(url){
-  return fetch(url, { method: 'POST' }).then(r => r.json());
+  }).catch(function(e){ log('er','读取曲库失败：'+e); });
 }
 
 function playSong(name){
-  log('tx', '播放 《' + name + '》…');
-  post('/api/play?n=' + encodeURIComponent(name)).then(function(j){
-    if (!j.ok){ log('er', '播放失败：' + (j.e || '未知')); return; }
-    curSong = j.n;
-    plTotMs = j.ms;
-    plPosMs = 0;
-    plState = 1;
-    log('rx', '开始播放，' + j.evt + ' 个事件 / ' + fmtMs(j.ms));
-    refreshNp();
-    loadSongs();
-  }).catch(function(e){ log('er', '播放请求失败：' + e); });
+  log('tx','播放 MIDI《'+name+'》…');
+  post('/api/play?n='+encodeURIComponent(name)).then(function(j){
+    if(!j.ok){ log('er','播放失败：'+(j.e||'未知')); return; }
+    curSong=j.n; plTotMs=j.ms; plPosMs=0; plState=1;
+    log('rx','开始播放，'+j.evt+' 事件 / '+fmtMs(j.ms));
+    refreshNp(); loadSongs();
+  }).catch(function(e){ log('er','播放请求失败：'+e); });
 }
+function songCtl(a){ post('/api/ctl?a='+a).then(function(){ if(a==='stop'){ plState=0;plPosMs=0;refreshNp(); } }); }
+function togglePause(){ if(plState===1) songCtl('pause'); else if(plState===2) songCtl('resume'); }
 
-function songCtl(a){
-  post('/api/ctl?a=' + a).then(function(){
-    if (a === 'stop'){ plState = 0; plPosMs = 0; refreshNp(); }
-  });
-}
-
-function togglePause(){
-  if (plState === 1) songCtl('pause');
-  else if (plState === 2) songCtl('resume');
-}
-
-/* ---------------------------------------------------------------------------
- *  MP3 曲库 + 联网
- *  MP3 走的是"传码流给 VS1053 解码"，和弹琴互斥；另外提供一个网页试听
- *  （手机自己解码，声音从手机出，用来快速挑歌）。
- * ------------------------------------------------------------------------- */
-let mp3Timer = null;
+/* =========================================================================
+ *  MP3：播放器 + 进度条拖动
+ * ======================================================================= */
+let mp3Timer=null, mp3Dur=0, mp3Pos=0, mp3Br=0, mp3Playing=false;
+let seeking=false, seekHold=0;
 
 function loadMp3(){
-  fetch('/api/mp3list').then(r => r.json()).then(function(o){
-    const box = document.getElementById('mp3songs');
-    const info = document.getElementById('mp3Info');
-    if (!o.list || !o.list.length){
-      box.innerHTML = '<div class="empty">还没有 MP3，点上面「上传 .mp3」</div>';
-      info.textContent = '空';
-      return;
+  fetch('/api/mp3list').then(r=>r.json()).then(function(o){
+    const box=document.getElementById('mp3songs'), info=document.getElementById('mp3Info');
+    if(!o.list||!o.list.length){
+      box.innerHTML='<div class="empty">还没有 MP3，点「上传 .mp3」</div>';
+      info.textContent='空'; return;
     }
-    info.textContent = o.list.length + ' 首';
-    let h = '';
-    for (let i = 0; i < o.list.length; i++){
-      const s = o.list[i];
-      h += '<div class="song"><span class="nm" onclick="playMp3(\'' +
-           s.n.replace(/'/g, "\\'") + '\')">' + s.n + '</span>' +
-           '<span class="sz">' + fmtSize(s.sz) + '</span>' +
-           '<button class="del" title="试听" onclick="listenMp3(\'' +
-           s.n.replace(/'/g, "\\'") + '\')">&#9835;</button>' +
-           '<button class="del" title="删除" onclick="delMp3(\'' +
-           s.n.replace(/'/g, "\\'") + '\')">&times;</button></div>';
+    info.textContent=o.list.length+' 首';
+    let h='';
+    for(let i=0;i<o.list.length;i++){
+      const s=o.list[i], n=s.n.replace(/'/g,"\\'");
+      h+='<div class="item"><span class="nm" onclick="playMp3(\''+n+'\')">'+s.n+'</span>'+
+         '<span class="sz">'+fmtSize(s.sz)+'</span>'+
+         '<button title="试听（声音从手机出）" onclick="listenMp3(\''+n+'\')">&#9835;</button>'+
+         '<button title="删除" onclick="delMp3(\''+n+'\')">&times;</button></div>';
     }
-    box.innerHTML = h;
-
-    if (o.cur){
-      const pct = o.tot ? Math.min(100, Math.floor(o.pos * 100 / o.tot)) : 0;
-      document.getElementById('mp3Name').textContent = o.cur;
-      document.getElementById('mp3Pos').textContent = pct + '%';
-      document.getElementById('mp3Bar').style.width = pct + '%';
-    }
-  }).catch(function(e){ log('er', '读取 MP3 列表失败：' + e); });
+    box.innerHTML=h;
+  }).catch(function(e){ log('er','读取 MP3 列表失败：'+e); });
 }
 
+/* 轮询播放进度。拖动进度条时先让路，否则手指还没松就被刷回去。 */
 function pollMp3(){
-  /* 试听中就别问了：ESP32 只有一个 HTTP 线程，/api/mp3file 占着的时候
-     这些请求全都会挂到超时，把手机的连接数配额吃光。 */
-  if (listenBusy) return;
+  if(listenBusy) return;
+  fetch('/api/mp3pos').then(r=>r.json()).then(function(o){
+    mp3Playing=!!o.cur;
+    mp3Dur=o.dur||0; mp3Pos=o.pos||0; mp3Br=o.br||0;
 
-  /* 用 /api/mp3pos 而不是 /api/mp3list：后者要遍历整个目录再拼 JSON，
-     每秒一次正好卡在音频供给的节奏上，听起来就是隔一秒顿一下。 */
-  fetch('/api/mp3pos').then(r => r.json()).then(function(o){
-    if (o.cur){
-      const pct = o.tot ? Math.min(100, Math.floor(o.pos * 100 / o.tot)) : 0;
-      document.getElementById('mp3Name').textContent = o.cur;
-      document.getElementById('mp3Pos').textContent = pct + '% (' + fmtSize(o.pos) + ' / ' + fmtSize(o.tot) + ')';
-      document.getElementById('mp3Bar').style.width = pct + '%';
-      if (!mp3Timer) mp3Timer = setInterval(pollMp3, 1000);
-    } else {
-      document.getElementById('mp3Name').textContent = '未在播放';
-      document.getElementById('mp3Pos').textContent = '--';
-      document.getElementById('mp3Bar').style.width = '0%';
-      if (mp3Timer){ clearInterval(mp3Timer); mp3Timer = null; }
+    document.getElementById('mp3Name').textContent=o.cur||'未在播放';
+    document.getElementById('mp3Br').textContent=mp3Playing?(mp3Br+' kbps'):'--';
+    document.getElementById('mp3Br').classList.toggle('on',mp3Playing);
+    const st=document.getElementById('mp3State');
+    st.textContent=mp3Playing?'播放中':'空闲';
+    st.classList.toggle('on',mp3Playing);
+
+    if(mp3Playing){
+      const sec=o.sec||0;
+      if(!seeking){
+        document.getElementById('mp3Seek').value = mp3Dur?Math.floor(sec*1000/mp3Dur):0;
+        document.getElementById('mp3Time').textContent=fmtSec(sec)+' / '+fmtSec(mp3Dur);
+      }
+      document.getElementById('mp3Size').textContent=fmtSize(mp3Pos)+' / '+fmtSize(o.tot);
+      document.getElementById('mp3Seek').disabled=false;
+      if(!mp3Timer) mp3Timer=setInterval(pollMp3,1000);
+    }else{
+      document.getElementById('mp3Seek').value=0;
+      document.getElementById('mp3Seek').disabled=true;
+      document.getElementById('mp3Time').textContent='--:-- / --:--';
+      document.getElementById('mp3Size').textContent='--';
+      if(mp3Timer){ clearInterval(mp3Timer); mp3Timer=null; }
     }
   }).catch(function(){});
 }
 
+function doSeek(sec){
+  sec=Math.max(0,Math.round(sec));
+  log('tx','跳到 '+fmtSec(sec)+' …');
+  fetch('/api/mp3seek?sec='+sec).then(r=>r.json()).then(function(j){
+    if(!j.ok){ log('er','跳转失败（没在播放？）'); }
+    else { log('rx','已跳到 '+fmtSec(j.sec)); }
+    seeking=false; setTimeout(pollMp3,300);
+  }).catch(function(e){ log('er','跳转请求失败：'+e); seeking=false; });
+}
+
+let lastMp3='';
 function playMp3(name){
-  log('tx', 'MP3 → 键盘音箱：《' + name + '》');
-  post('/api/mp3play?n=' + encodeURIComponent(name)).then(function(){
-    setTimeout(pollMp3, 400);
-  }).catch(function(e){ log('er', '请求失败：' + e); });
+  lastMp3=name;
+  log('tx','MP3 → 键盘音箱：《'+name+'》');
+  post('/api/mp3play?n='+encodeURIComponent(name)).then(function(j){
+    if(j&&j.ok===0){ log('er','这个文件不是 MP3（可能是 AAC 改名），VS1053 放不了'); return; }
+    setTimeout(pollMp3,400);
+  }).catch(function(e){ log('er','请求失败：'+e); });
 }
+function stopMp3(){ post('/api/mp3ctl?a=stop').then(function(){ seeking=false; pollMp3(); }); }
 
-function stopMp3(){
-  post('/api/mp3ctl?a=stop').then(function(){ pollMp3(); });
+/* MP3 没有办法真暂停：SM_STREAM 里一停供就是断流，恢复要重新找帧，
+   会有明显的一声爆。所以这个按钮只做"从头再放一遍"，中途要停用「停止」。 */
+function toggleMp3(){
+  if(!lastMp3){ log('er','先点列表里的曲名开始播放'); return; }
+  playMp3(lastMp3);
 }
+function delMp3(name){ if(!confirm('删掉《'+name+'》？')) return; post('/api/mp3del?n='+encodeURIComponent(name)).then(loadMp3); }
 
-function delMp3(name){
-  if (!confirm('删掉《' + name + '》？')) return;
-  post('/api/mp3del?n=' + encodeURIComponent(name)).then(function(){ loadMp3(); });
-}
-
-/* 试听：<audio> 直接拉 /api/mp3file，声音从手机出，不经过串口。
-   两个坑都踩过：
-   1) 连续点两次时，第二次的 pause() 会打断第一次还没完成的 play()，
-      浏览器抛 AbortError: play() request was interrupted by a call to pause()。
-      所以同一个文件再点一次只做暂停/继续，不重建元素。
-   2) ESP32 的 WebServer 是单线程，/api/mp3file 这条流会把 handleClient()
-      一直占着，同期所有 /api/mp3pos 轮询都会排队到超时；手机浏览器对同一
-      地址只开 6 条连接，占满之后连音频流自己都会被掐。
-      所以试听期间必须停掉轮询，并在结束时彻底拆掉 src 释放连接。 */
-let listenEl = null, listenName = '', listenBusy = false;
-
+/* 试听（声音从手机出） */
+let listenEl=null,listenName='',listenBusy=false;
 function listenStop(){
-  if (!listenEl) return;
-  const a = listenEl;
-  listenEl = null;
-  listenName = '';
-  listenBusy = false;
-  try { a.pause(); } catch(e){}
-  a.removeAttribute('src');
-  try { a.load(); } catch(e){}          /* 这一句才会真的把连接放掉 */
-  lastRxTs = Date.now();                /* 流刚过去，别立刻把 STM32 判离线 */
+  if(!listenEl) return;
+  const a=listenEl; listenEl=null; listenName=''; listenBusy=false;
+  try{ a.pause(); }catch(e){}
+  a.removeAttribute('src'); try{ a.load(); }catch(e){}
+  lastRxTs=Date.now();
 }
-
 function listenMp3(name){
-  /* 同一个文件：再点一次 = 暂停 / 继续 */
-  if (listenEl && listenName === name) {
-    if (listenEl.paused) {
-      const p = listenEl.play();
-      if (p && p.catch) p.catch(function(e){
-        if (e.name !== 'AbortError') log('er', '试听失败：' + e.message);
-      });
-    } else {
-      listenEl.pause();
-    }
+  if(listenEl&&listenName===name){
+    if(listenEl.paused){ const p=listenEl.play(); if(p&&p.catch) p.catch(function(e){ if(e.name!=='AbortError') log('er','试听失败：'+e.message); }); }
+    else listenEl.pause();
     return;
   }
-
   listenStop();
-
-  const a = new Audio();
-  a.preload = 'auto';
-  a.src = '/api/mp3file?n=' + encodeURIComponent(name);
-  listenEl = a;
-  listenName = name;
-  listenBusy = true;                    /* 从这一刻起 pollMp3 让路 */
-
-  a.addEventListener('play',  function(){ listenBusy = true;  });
-  a.addEventListener('pause', function(){ listenBusy = false; });
-  a.addEventListener('ended', listenStop);
-  a.addEventListener('error', function(){
-    log('er', '试听失败：这个文件浏览器打不开（可能是 AAC 或已损坏）');
-    listenStop();
-  });
-
-  const p = a.play();
-  if (p && p.catch) p.catch(function(e){
-    if (e.name === 'AbortError') return;      /* 自己打断自己，不算错 */
-    log('er', '试听失败：' + e.message);
-    listenStop();
-  });
-
-  log('rx', '手机试听《' + name + '》');
-
-  /* 兜底：ESP32 那条流最长十几秒，超时就把忙标志放掉，别让轮询一直停着 */
-  setTimeout(function(){
-    if (listenEl === a && a.paused && a.currentTime === 0) listenStop();
-  }, 12000);
+  const a=new Audio(); a.preload='auto';
+  a.src='/api/mp3file?n='+encodeURIComponent(name);
+  listenEl=a; listenName=name; listenBusy=true;
+  a.addEventListener('play',function(){ listenBusy=true; });
+  a.addEventListener('pause',function(){ listenBusy=false; });
+  a.addEventListener('ended',listenStop);
+  a.addEventListener('error',function(){ log('er','试听失败：这个文件浏览器打不开（可能是 AAC 或已损坏）'); listenStop(); });
+  const p=a.play();
+  if(p&&p.catch) p.catch(function(e){ if(e.name==='AbortError') return; log('er','试听失败：'+e.message); listenStop(); });
+  log('rx','手机试听《'+name+'》');
+  setTimeout(function(){ if(listenEl===a&&a.paused&&a.currentTime===0) listenStop(); },12000);
 }
 
 function upMp3(files){
-  if (!files.length) return;
-  let i = 0;
-  const next = function(){
-    if (i >= files.length){ loadMp3(); return; }
-    const f = files[i++];
-    document.getElementById('mp3Info').textContent = '上传 ' + i + '/' + files.length + '…';
-    const fd = new FormData();
-    fd.append('f', f, f.name);
-    fetch('/api/mp3up', { method: 'POST', body: fd })
-      .then(function(){ next(); })
-      .catch(function(e){ log('er', '上传失败：' + e); next(); });
+  if(!files.length) return;
+  let i=0;
+  const next=function(){
+    if(i>=files.length){ loadMp3(); return; }
+    const f=files[i++];
+    document.getElementById('mp3Info').textContent='上传 '+i+'/'+files.length+'…';
+    const fd=new FormData(); fd.append('f',f,f.name);
+    fetch('/api/mp3up',{method:'POST',body:fd}).then(function(){ next(); })
+      .catch(function(e){ log('er','上传失败：'+e); next(); });
   };
   next();
 }
 
-/* ---- 联网 ---- */
+/* =========================================================================
+ *  联网
+ * ======================================================================= */
 function netInfo(){
-  fetch('/api/net').then(r => r.json()).then(function(o){
-    const el = document.getElementById('netIp');
-    if (o.sta === 2){
-      el.textContent = o.ip;
-      document.getElementById('netTip').innerHTML =
-        '已连上 <b>' + (o.ssid || '') + '</b>，IP <code>' + o.ip +
-        '</code>（信号 ' + o.rssi + ' dBm）。手机连同一个 WiFi，用这个 IP 或 <code>midi.local</code> 打开。';
-    } else if (o.sta === 1){
-      el.textContent = '连接中…';
-    } else if (o.sta === 3){
-      el.textContent = '连接失败';
-    } else {
-      el.textContent = '未配置';
-    }
-    if (o.ssid) document.getElementById('netSsid').value = o.ssid;
-  }).catch(function(e){ log('er', '查网络失败：' + e); });
+  fetch('/api/net').then(r=>r.json()).then(function(o){
+    const el=document.getElementById('netIp');
+    if(o.sta===2){
+      el.textContent=o.ip;
+      document.getElementById('netChip').textContent=o.ip;
+      document.getElementById('netTip').innerHTML='已连上 <b>'+(o.ssid||'')+'</b>，IP <code>'+o.ip+
+        '</code>（'+o.rssi+' dBm）。热点 <b>MIDI-Keyboard</b> 同时也开着，两个地址都能进。';
+    }else if(o.sta===1){ el.textContent='连接中…'; }
+    else if(o.sta===3){ el.textContent='连接失败'; }
+    else { el.textContent='未配置（只有热点）'; }
+    if(o.ssid) document.getElementById('netSsid').value=o.ssid;
+  }).catch(function(e){ log('er','查网络失败：'+e); });
 }
-
 function netSave(){
-  const s = document.getElementById('netSsid').value.trim();
-  const p = document.getElementById('netPass').value;
-  if (!s){ alert('先填 WiFi 名'); return; }
-  document.getElementById('netIp').textContent = '连接中…';
-  fetch('/api/net?ssid=' + encodeURIComponent(s) + '&pass=' + encodeURIComponent(p),
-        { method: 'POST' })
-    .then(function(){ setTimeout(netInfo, 3000); });
+  const s=document.getElementById('netSsid').value.trim();
+  const p=document.getElementById('netPass').value;
+  if(!s){ alert('先填 WiFi 名'); return; }
+  document.getElementById('netIp').textContent='连接中…';
+  fetch('/api/net?ssid='+encodeURIComponent(s)+'&pass='+encodeURIComponent(p),{method:'POST'})
+    .then(function(){ setTimeout(netInfo,3000); });
 }
-
 function webPull(){
-  const tip = document.getElementById('netTip');
-  const old = tip.innerHTML;
-  tip.textContent = '正在从 GitHub 下载网页…（最多 15 秒）';
+  const tip=document.getElementById('netTip'); const old=tip.innerHTML;
+  tip.textContent='正在从 GitHub 下载网页…（最多 15 秒）';
   post('/api/webpull').then(function(j){
-    if (j.ok){
-      tip.innerHTML = '更新成功，' + fmtSize(j.sz) + '。刷新页面生效。';
-      log('rx', '网页已更新：' + fmtSize(j.sz));
-    } else {
-      tip.innerHTML = '失败：' + (j.e || '未知') + '<br>' + old;
-      log('er', '拉网页失败：' + (j.e || ''));
-    }
-  }).catch(function(e){
-    tip.innerHTML = '请求失败：' + e + '<br>' + old;
-  });
+    if(j.ok){ tip.innerHTML='更新成功，'+fmtSize(j.sz)+'。刷新页面生效。'; log('rx','网页已更新：'+fmtSize(j.sz)); }
+    else{ tip.innerHTML='失败：'+(j.e||'未知')+'<br>'+old; log('er','拉网页失败：'+(j.e||'')); }
+  }).catch(function(e){ tip.innerHTML='请求失败：'+e+'<br>'+old; });
 }
 
-/* ESP32 那边在放什么、放到哪，全部以它推送的为准 */
+/* =========================================================================
+ *  播放器回环状态
+ * ======================================================================= */
 function applyPlayer(p){
-  plState  = p.s;
-  plPosMs  = p.ms || 0;
-  plTotMs  = p.tot || 0;
-  if (p.n && p.n !== curSong){ curSong = p.n; loadSongs(); }
+  plState=p.s; plPosMs=p.ms||0; plTotMs=p.tot||0;
+  if(p.n&&p.n!==curSong){ curSong=p.n; loadSongs(); }
   refreshNp();
 }
-
 function refreshNp(){
-  const nm = document.getElementById('npName');
-  const tm = document.getElementById('npTime');
-  const br = document.getElementById('npBar');
-  const pp = document.getElementById('bPP');
-  const st = document.getElementById('bStop');
-
-  nm.textContent = curSong ? curSong.replace(/\.(mid|midi)$/i, '') : '未在播放';
-  tm.textContent = fmtMs(plState ? plPosMs : 0) + ' / ' + fmtMs(plTotMs);
-
-  const pct = plTotMs > 0 ? Math.min(100, (plState ? plPosMs : 0) * 100 / plTotMs) : 0;
-  br.style.width = pct + '%';
-
-  pp.disabled = (plState === 0);
-  st.disabled = (plState === 0);
-  pp.textContent = (plState === 2) ? '继续' : '暂停';
-
-  document.querySelectorAll('.song').forEach(function(el){
-    const t = el.querySelector('.nm').textContent;
-    el.classList.toggle('on', curSong && t === curSong.replace(/\.(mid|midi)$/i, ''));
+  const now=document.getElementById('midNow');
+  if(!now) return;
+  if(!curSong||plState===0){ now.textContent='未在播放'; }
+  else {
+    now.textContent = (plState===2?'已暂停 · ':'正在播放 · ') +
+      curSong.replace(/\.(mid|midi)$/i,'') + '  ' + fmtMs(plPosMs) + ' / ' + fmtMs(plTotMs);
+  }
+  document.querySelectorAll('#songs .item').forEach(function(el){
+    const t=el.querySelector('.nm').textContent;
+    el.classList.toggle('on',!!curSong&&t===curSong.replace(/\.(mid|midi)$/i,''));
   });
 }
 
-/* 上传：FormData 走 multipart，ESP32 那边边收边写 Flash */
-document.getElementById('fileIn').addEventListener('change', function(){
-  const files = Array.from(this.files || []);
-  if (files.length === 0) return;
+/* =========================================================================
+ *  游戏 1：钢琴块
+ * ======================================================================= */
+const GT={ run:false, cv:null, ctx:null, W:0,H:0, laneW:0, judgeY:0,
+           notes:[], nextSpawn:0, gap:780, speed:190, score:0, combo:0, best:0,
+           last:0, raf:0, held:[false,false,false,false,false] };
 
-  let i = 0;
-  const btn = document.getElementById('bUp');
+function resizeTiles(){
+  const cv=document.getElementById('tilesCv');
+  if(!cv) return;
+  const wrap=cv.parentElement;
+  const w=wrap.clientWidth || 320;
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  GT.W=w; GT.H=420;
+  cv.width=Math.round(w*dpr); cv.height=Math.round(420*dpr);
+  cv.style.height='420px';
+  const ctx=cv.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  GT.cv=cv; GT.ctx=ctx;
+  GT.laneW=w/5; GT.judgeY=GT.H-72;
+  if(!GT.run) drawTiles();
+}
 
-  function next(){
-    if (i >= files.length){
-      btn.textContent = '上传 .mid';
-      btn.disabled = false;
-      document.getElementById('fileIn').value = '';
-      loadSongs();
-      return;
-    }
+function tilesStart(){
+  const over=document.getElementById('tilesOver');
+  if(GT.run){ GT.run=false; document.getElementById('bTiles').textContent='开始'; over.style.display='grid'; return; }
+  resizeTiles();
+  GT.run=true; GT.notes=[]; GT.score=0; GT.combo=0;
+  GT.nextSpawn=performance.now()+420; GT.last=performance.now();
+  over.style.display='none';
+  document.getElementById('bTiles').textContent='结束';
+  document.getElementById('tScore').textContent='0';
+  document.getElementById('tCombo').textContent='0';
+  GT.raf=requestAnimationFrame(tilesLoop);
+  log('sy','钢琴块开始');
+}
 
-    const f = files[i++];
-    btn.disabled = true;
-    btn.textContent = '传 ' + i + '/' + files.length + '…';
+function tilesLoop(ts){
+  if(!GT.run) return;
+  const dt=Math.min(60,ts-GT.last)/1000; GT.last=ts;
 
-    const fd = new FormData();
-    fd.append('f', f, f.name);
-
-    fetch('/api/upload', { method: 'POST', body: fd })
-      .then(r => r.json())
-      .then(function(j){
-        log(j.ok ? 'rx' : 'er', (j.ok ? '已存 ' : '失败 ') + (j.n || f.name));
-        next();
-      })
-      .catch(function(e){ log('er', '上传失败：' + e); next(); });
+  if(ts>=GT.nextSpawn){
+    GT.notes.push({col:Math.floor(Math.random()*5), y:-40, hit:false});
+    GT.nextSpawn=ts+GT.gap;
+    if(GT.gap>460) GT.gap-=6;                 /* 越玩越密 */
   }
 
-  next();
-});
+  for(let i=GT.notes.length-1;i>=0;i--){
+    const n=GT.notes[i];
+    n.y+=GT.speed*dt;
+    if(!n.hit && n.y>GT.judgeY+70){ GT.notes.splice(i,1); GT.combo=0; document.getElementById('tCombo').textContent='0'; }
+  }
 
-/* ---------------------------------------------------------------------------
- *  UI 绑定
- * ------------------------------------------------------------------------- */
-function bindSlider(id, paramId, fmt){
-  const s = document.getElementById(id);
-  s.addEventListener('input', function(){ fmt(s.value); });
-  s.addEventListener('change', function(){ sendParam(paramId, parseInt(s.value, 10)); });
+  drawTiles();
+  document.getElementById('tScore').textContent=GT.score;
+  document.getElementById('tCombo').textContent=GT.combo;
+  GT.raf=requestAnimationFrame(tilesLoop);
 }
 
-bindSlider('sIns', P.INSTRUMENT, function(v){ document.getElementById('vIns').textContent = INST_NAMES[v] || v; });
-bindSlider('sOct', P.OCTAVE,     function(v){ document.getElementById('vOct').textContent = v + ' (' + OCT_NAMES[v] + ')'; });
-bindSlider('sMaj', P.MAJOR,      function(v){ document.getElementById('vMaj').textContent = MAJOR_NAMES[v] + ' 大调'; });
-bindSlider('sExp', P.EXPRESSION, function(v){ document.getElementById('vExp').textContent = v; });
-bindSlider('sRev', P.REVERB,     function(v){ document.getElementById('vRev').textContent = v; });
-bindSlider('sCho', P.CHORUS,     function(v){ document.getElementById('vCho').textContent = v; });
-bindSlider('sMod', P.MODULATION, function(v){ document.getElementById('vMod').textContent = v; });
-bindSlider('sVol', P.VOLUME,     function(v){ document.getElementById('vVol').textContent = v; });
+function drawTiles(){
+  const ctx=GT.ctx; if(!ctx) return;
+  ctx.clearRect(0,0,GT.W,GT.H);
 
-document.getElementById('bDam').addEventListener('click', function(){
-  sendParam(P.DAMPER, pDam ? 0 : 1);
-});
-
-/* ---------------------------------------------------------------------------
- *  状态灯
- * ------------------------------------------------------------------------- */
-function setDot(id, ok){
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.classList.toggle('on', ok);
-  el.classList.toggle('err', !ok);
+  /* 列分隔 */
+  for(let c=1;c<5;c++){
+    ctx.fillStyle='rgba(255,255,255,.05)';
+    ctx.fillRect(c*GT.laneW-0.5,0,1,GT.H);
+  }
+  /* 判定线 */
+  ctx.fillStyle='rgba(45,212,191,.16)';
+  ctx.fillRect(0,GT.judgeY-2,GT.W,4);
+  ctx.fillStyle='rgba(45,212,191,.30)';
+  ctx.fillRect(0,GT.judgeY-1,GT.W,2);
+  /* 按下的列高亮 */
+  for(let c=0;c<5;c++) if(GT.held[c]){
+    ctx.fillStyle='rgba(45,212,191,.10)';
+    ctx.fillRect(c*GT.laneW,GT.judgeY-90,GT.laneW,96);
+  }
+  /* 方块 */
+  for(const n of GT.notes){
+    if(n.hit) continue;
+    const x=n.col*GT.laneW+6, w=GT.laneW-12, h=34;
+    const near=Math.abs(n.y-GT.judgeY)<60;
+    const g=ctx.createLinearGradient(0,n.y,0,n.y+h);
+    if(near){ g.addColorStop(0,'#5eead4'); g.addColorStop(1,'#0ea5a5'); }
+    else { g.addColorStop(0,'#3b4a63'); g.addColorStop(1,'#26324a'); }
+    ctx.fillStyle=g;
+    ctx.beginPath(); ctx.roundRect?ctx.roundRect(x,n.y,w,h,9):ctx.rect(x,n.y,w,h); ctx.fill();
+    ctx.strokeStyle=near?'rgba(167,243,228,.9)':'rgba(255,255,255,.10)';
+    ctx.lineWidth=1; ctx.stroke();
+  }
 }
 
-setDot('dWifi', true);
-setDot('dWs', false);
-setDot('dStm', false);
+/* 按键进游戏：col = idx % 5 */
+function tilesKey(col, on){
+  GT.held[col]=!!on;
+  if(!GT.run || !on) return;
+  let best=-1, bestD=1e9;
+  for(let i=0;i<GT.notes.length;i++){
+    const n=GT.notes[i];
+    if(n.hit||n.col!==col) continue;
+    const d=Math.abs(n.y-GT.judgeY);
+    if(d<bestD){ bestD=d; best=i; }
+  }
+  if(best>=0 && bestD<58){
+    GT.notes[best].hit=true;
+    GT.score++; GT.combo++;
+    if(GT.combo>GT.best) GT.best=GT.combo;
+    document.getElementById('tBest').textContent=GT.best;
+    document.getElementById('tScore').textContent=GT.score;
+    document.getElementById('tCombo').textContent=GT.combo;
+    if(keyEls[col]) { keyEls[col].classList.add('hit'); setTimeout(function(){ keyEls[col].classList.remove('hit'); },260); }
+  }
+}
 
-/* STM32 每 500ms 推一次，2.5 秒收不到就判离线。
-   试听时 ESP32 的 HTTP 线程被 /api/mp3file 占着，WS 心跳也会断，
-   这时候亮红灯是误报，跳过判定。 */
-setInterval(function(){
-  if (listenBusy) return;
-  if (Date.now() - lastRxTs > 2500) setDot('dStm', false);
-}, 500);
+/* =========================================================================
+ *  游戏 2：音高反应
+ * ======================================================================= */
+const GP={ run:false, score:0, streak:0, best:0, target:-1, tEnd:0, tStart:0,
+           limit:3000, raf:0, locked:false };
 
-window.addEventListener('beforeunload', function(){
-  if (ws && wsReady) ws.close();
+function pitchStart(){
+  if(GP.run){ GP.run=false; document.getElementById('bPitch').textContent='开始';
+    document.getElementById('pSub').textContent='已结束，点「开始」重来'; return; }
+  GP.run=true; GP.score=0; GP.streak=0; GP.locked=false;
+  document.getElementById('bPitch').textContent='结束';
+  document.getElementById('pScore').textContent='0';
+  document.getElementById('pStreak').textContent='0';
+  pitchNext();
+  log('sy','音高反应开始');
+}
+
+function pitchNext(){
+  if(!GP.run) return;
+  GP.target=Math.floor(Math.random()*15);
+  GP.tStart=performance.now(); GP.tEnd=GP.tStart+GP.limit; GP.locked=false;
+  const n=noteOf(GP.target);
+  document.getElementById('pTarget').textContent=noteName(n);
+  document.getElementById('pSub').textContent='第 '+(GP.target+1)+' 格 · '+fmtSec(GP.limit/1000)+' 秒内按下';
+  document.getElementById('pTime').style.width='100%';
+  if(!GP.raf) GP.raf=requestAnimationFrame(pitchLoop);
+}
+
+function pitchLoop(ts){
+  if(!GP.run){ GP.raf=0; return; }
+  const left=GP.tEnd-ts;
+  document.getElementById('pTime').style.width=Math.max(0,left/GP.limit*100)+'%';
+  if(left<=0 && !GP.locked){ pitchJudge(-1); }
+  GP.raf=requestAnimationFrame(pitchLoop);
+}
+
+function pitchJudge(idx){
+  if(!GP.run||GP.locked) return;
+  GP.locked=true;
+
+  if(idx===GP.target){
+    GP.score++; GP.streak++;
+    if(GP.streak>GP.best) GP.best=GP.streak;
+    document.getElementById('pSub').textContent='✓ 正确！';
+  }else{
+    GP.score--; GP.streak=0;
+    document.getElementById('pSub').textContent=(idx<0?'✗ 超时':('✗ 按错（你按了第 '+(idx+1)+' 格）'))+' ，-1';
+  }
+  document.getElementById('pScore').textContent=GP.score;
+  document.getElementById('pStreak').textContent=GP.streak;
+  document.getElementById('pBest').textContent=GP.best;
+
+  if(GP.score>=10){ pitchEnd('win'); return; }
+  if(GP.score<=-5){ pitchEnd('lose'); return; }
+  setTimeout(function(){ if(GP.run) pitchNext(); }, 420);
+}
+
+function pitchEnd(kind){
+  GP.run=false; GP.raf=0;
+  document.getElementById('bPitch').textContent='开始';
+  document.getElementById('pTarget').textContent = kind==='win'?'通关':'失败';
+  document.getElementById('pSub').textContent = kind==='win'
+    ? '拿到 +10，挑战成功。再来一局？' : '-5，挑战失败。降难度：把八度调低一点';
+  document.getElementById('pTime').style.width='0%';
+  log(kind==='win'?'rx':'er', kind==='win'?'音高反应通关':'音高反应失败');
+}
+
+/* 统一按键入口：网页琴键和板载键都走这里 */
+function emitKey(idx,on){
+  idx=+idx; on=+on;
+  if(!Number.isFinite(idx)||idx<0||idx>14) return;
+  tilesKey(idx%5,on);
+  if(on) pitchJudge(idx);
+}
+
+/* =========================================================================
+ *  绑定
+ * ======================================================================= */
+function bindSlider(id,pid,fn){
+  const s=document.getElementById(id);
+  s.addEventListener('input',function(){ fn(s.value); });
+  s.addEventListener('change',function(){ sendParam(pid,parseInt(s.value,10)); });
+}
+bindSlider('sIns',P.INSTRUMENT,v=>{document.getElementById('vIns').textContent=INST_NAMES[v]||v;});
+bindSlider('sOct',P.OCTAVE,   v=>{document.getElementById('vOct').textContent=v+' ('+OCT_NAMES[v]+')';});
+bindSlider('sMaj',P.MAJOR,    v=>{document.getElementById('vMaj').textContent=MAJOR_NAMES[v]+' 大调';});
+bindSlider('sExp',P.EXPRESSION,v=>{document.getElementById('vExp').textContent=v;});
+bindSlider('sRev',P.REVERB,   v=>{document.getElementById('vRev').textContent=v;});
+bindSlider('sCho',P.CHORUS,   v=>{document.getElementById('vCho').textContent=v;});
+bindSlider('sMod',P.MODULATION,v=>{document.getElementById('vMod').textContent=v;});
+bindSlider('sVol',P.VOLUME,   v=>{document.getElementById('vVol').textContent=v;});
+
+document.getElementById('bDam').addEventListener('click',function(){ sendParam(P.DAMPER,pDam?0:1); });
+
+/* 进度条：拖动时先记住，松手才发 seek。
+   change 只有"值真变了"才触发，纯点一下不拖就会把 seeking 卡死，
+   所以还要用 pointerup + seekPend 兜一层。 */
+(function(){
+  const el=document.getElementById('mp3Seek');
+  const t=document.getElementById('mp3Time');
+  let seekPend=false;
+
+  el.addEventListener('pointerdown',function(){ seeking=true; seekPend=false; });
+  el.addEventListener('input',function(){
+    seeking=true; seekPend=true;
+    if(mp3Dur) t.textContent=fmtSec(mp3Dur*el.value/1000)+' / '+fmtSec(mp3Dur);
+  });
+  el.addEventListener('change',function(){
+    seekPend=false;
+    if(mp3Dur) doSeek(mp3Dur*el.value/1000); else seeking=false;
+  });
+  el.addEventListener('pointerup',function(){
+    /* 没拖动就只算碰了一下，别让自动进度一直停着 */
+    if(!seekPend) seeking=false;
+  });
+})();
+
+document.getElementById('bMp3Play').addEventListener('click',toggleMp3);
+document.getElementById('bMp3Stop').addEventListener('click',stopMp3);
+document.getElementById('bMp3Rw').addEventListener('click',function(){ if(mp3Dur) doSeek(Math.max(0,mp3Dur*(+document.getElementById('mp3Seek').value/1000)-10)); });
+document.getElementById('bMp3Ff').addEventListener('click',function(){ if(mp3Dur) doSeek(Math.min(mp3Dur,mp3Dur*(+document.getElementById('mp3Seek').value/1000)+10)); });
+document.getElementById('bMp3Up').addEventListener('click',function(){ document.getElementById('mp3In').click(); });
+document.getElementById('bMp3Refresh').addEventListener('click',loadMp3);
+document.getElementById('mp3In').addEventListener('change',function(){ upMp3(this.files); this.value=''; });
+
+document.getElementById('bUp').addEventListener('click',function(){ document.getElementById('fileIn').click(); });
+document.getElementById('bRefresh').addEventListener('click',loadSongs);
+document.getElementById('fileIn').addEventListener('change',function(){
+  const files=Array.from(this.files||[]); if(!files.length) return;
+  let i=0; const btn=document.getElementById('bUp');
+  (function next(){
+    if(i>=files.length){ btn.textContent='上传 .mid'; btn.disabled=false;
+      document.getElementById('fileIn').value=''; loadSongs(); return; }
+    const f=files[i++]; btn.disabled=true; btn.textContent='传 '+i+'/'+files.length+'…';
+    const fd=new FormData(); fd.append('f',f,f.name);
+    fetch('/api/upload',{method:'POST',body:fd}).then(r=>r.json())
+      .then(function(j){ log(j.ok?'rx':'er',(j.ok?'已存 ':'失败 ')+(j.n||f.name)); next(); })
+      .catch(function(e){ log('er','上传失败：'+e); next(); });
+  })();
 });
 
-buildKeys();
-syncParams();
-connect();
-loadSongs();
-loadMp3();
-netInfo();
-document.getElementById('mp3In').addEventListener('change', function(){
-  upMp3(this.files);
-  this.value = '';
+document.getElementById('bTiles').addEventListener('click',tilesStart);
+document.getElementById('bPitch').addEventListener('click',pitchStart);
+document.getElementById('bNetSave').addEventListener('click',netSave);
+document.getElementById('bWebPull').addEventListener('click',webPull);
+document.getElementById('bHello').addEventListener('click',sendHello);
+document.getElementById('bStatus').addEventListener('click',function(){ fetch('/api/status').then(r=>r.json()).then(function(o){ log('sy','WS '+o.ws_clients+' 端 · RSSI '+o.rssi+' · 运行 '+Math.floor(o.uptime_ms/1000)+'s'); }); });
+document.getElementById('bClear').addEventListener('click',clearLog);
+
+/* 物理键盘：电脑上直接弹 —— 1..0 / q..p 映射 15 格，方便不开手机也能试 */
+const PC_KEYS='1234567890qwertyuiop'.slice(0,15);
+let pcDown={};
+window.addEventListener('keydown',function(e){
+  if(e.repeat) return;
+  if(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  const i=PC_KEYS.indexOf(e.key.toLowerCase());
+  if(i<0) return;
+  if(pcDown[i]) return;
+  pcDown[i]=1; emitKey(i,1); sendKeyNote(i,100,1);
+  if(keyEls[i]) keyEls[i].classList.add('press');
 });
-log('tx', '页面已加载，正在连接 WebSocket…');
+window.addEventListener('keyup',function(e){
+  const i=PC_KEYS.indexOf(e.key.toLowerCase());
+  if(i<0) return;
+  pcDown[i]=0; emitKey(i,0); sendKeyNote(i,0,0);
+  if(keyEls[i]) keyEls[i].classList.remove('press');
+});
+window.addEventListener('resize',function(){ resizeTiles(); });
+
+/* =========================================================================
+ *  启动
+ * ======================================================================= */
+buildKeys(); syncParams(); connect();
+loadSongs(); loadMp3(); netInfo(); resizeTiles();
+
+setInterval(function(){ if(listenBusy) return; if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
+setInterval(function(){ if(mp3Playing) pollMp3(); },5000);
+window.addEventListener('beforeunload',function(){ if(ws&&wsReady) ws.close(); });
+
+log('sy','页面已加载，正在连接 WebSocket…');
 </script>
 </body>
 </html>
 
 )rawliteral";
-#endif /* WEB_PAGE_H */
+
+#endif
