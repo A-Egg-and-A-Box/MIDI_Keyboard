@@ -802,6 +802,10 @@ function loadMp3(){
 }
 
 function pollMp3(){
+  /* 试听中就别问了：ESP32 只有一个 HTTP 线程，/api/mp3file 占着的时候
+     这些请求全都会挂到超时，把手机的连接数配额吃光。 */
+  if (listenBusy) return;
+
   /* 用 /api/mp3pos 而不是 /api/mp3list：后者要遍历整个目录再拼 JSON，
      每秒一次正好卡在音频供给的节奏上，听起来就是隔一秒顿一下。 */
   fetch('/api/mp3pos').then(r => r.json()).then(function(o){
@@ -836,13 +840,73 @@ function delMp3(name){
   post('/api/mp3del?n=' + encodeURIComponent(name)).then(function(){ loadMp3(); });
 }
 
-/* 试听：<audio> 直接拉 /api/mp3file，声音从手机出，不经过串口 */
-let listenEl = null;
+/* 试听：<audio> 直接拉 /api/mp3file，声音从手机出，不经过串口。
+   两个坑都踩过：
+   1) 连续点两次时，第二次的 pause() 会打断第一次还没完成的 play()，
+      浏览器抛 AbortError: play() request was interrupted by a call to pause()。
+      所以同一个文件再点一次只做暂停/继续，不重建元素。
+   2) ESP32 的 WebServer 是单线程，/api/mp3file 这条流会把 handleClient()
+      一直占着，同期所有 /api/mp3pos 轮询都会排队到超时；手机浏览器对同一
+      地址只开 6 条连接，占满之后连音频流自己都会被掐。
+      所以试听期间必须停掉轮询，并在结束时彻底拆掉 src 释放连接。 */
+let listenEl = null, listenName = '', listenBusy = false;
+
+function listenStop(){
+  if (!listenEl) return;
+  const a = listenEl;
+  listenEl = null;
+  listenName = '';
+  listenBusy = false;
+  try { a.pause(); } catch(e){}
+  a.removeAttribute('src');
+  try { a.load(); } catch(e){}          /* 这一句才会真的把连接放掉 */
+  lastRxTs = Date.now();                /* 流刚过去，别立刻把 STM32 判离线 */
+}
+
 function listenMp3(name){
-  if (listenEl){ listenEl.pause(); listenEl = null; }
-  listenEl = new Audio('/api/mp3file?n=' + encodeURIComponent(name));
-  listenEl.play().catch(function(e){ log('er', '试听失败：' + e); });
+  /* 同一个文件：再点一次 = 暂停 / 继续 */
+  if (listenEl && listenName === name) {
+    if (listenEl.paused) {
+      const p = listenEl.play();
+      if (p && p.catch) p.catch(function(e){
+        if (e.name !== 'AbortError') log('er', '试听失败：' + e.message);
+      });
+    } else {
+      listenEl.pause();
+    }
+    return;
+  }
+
+  listenStop();
+
+  const a = new Audio();
+  a.preload = 'auto';
+  a.src = '/api/mp3file?n=' + encodeURIComponent(name);
+  listenEl = a;
+  listenName = name;
+  listenBusy = true;                    /* 从这一刻起 pollMp3 让路 */
+
+  a.addEventListener('play',  function(){ listenBusy = true;  });
+  a.addEventListener('pause', function(){ listenBusy = false; });
+  a.addEventListener('ended', listenStop);
+  a.addEventListener('error', function(){
+    log('er', '试听失败：这个文件浏览器打不开（可能是 AAC 或已损坏）');
+    listenStop();
+  });
+
+  const p = a.play();
+  if (p && p.catch) p.catch(function(e){
+    if (e.name === 'AbortError') return;      /* 自己打断自己，不算错 */
+    log('er', '试听失败：' + e.message);
+    listenStop();
+  });
+
   log('rx', '手机试听《' + name + '》');
+
+  /* 兜底：ESP32 那条流最长十几秒，超时就把忙标志放掉，别让轮询一直停着 */
+  setTimeout(function(){
+    if (listenEl === a && a.paused && a.currentTime === 0) listenStop();
+  }, 12000);
 }
 
 function upMp3(files){
@@ -1012,8 +1076,11 @@ setDot('dWifi', true);
 setDot('dWs', false);
 setDot('dStm', false);
 
-/* STM32 每 500ms 推一次，2.5 秒收不到就判离线 */
+/* STM32 每 500ms 推一次，2.5 秒收不到就判离线。
+   试听时 ESP32 的 HTTP 线程被 /api/mp3file 占着，WS 心跳也会断，
+   这时候亮红灯是误报，跳过判定。 */
 setInterval(function(){
+  if (listenBusy) return;
   if (Date.now() - lastRxTs > 2500) setDot('dStm', false);
 }, 500);
 

@@ -492,6 +492,12 @@ static void neApiMp3File(void)
         ne_http->send(404, "text/plain", "no file");
         return;
     }
+
+    /* 试听是手机在放，键盘那边就停掉。
+       streamFile() 是同步的，几 MB 的文件会把 handleClient() 占住好几秒，
+       这期间 UART 上行没人收、MP3 供给必然断 —— 与其让它卡，不如干脆停。 */
+    neMp3Stop();
+
     File f = FFat.open(p, FILE_READ);
     if (!f) { ne_http->send(500, "text/plain", "open fail"); return; }
     /* 这里绝对不能再调 sendHeader：streamFile() 内部会自己发 200 和
