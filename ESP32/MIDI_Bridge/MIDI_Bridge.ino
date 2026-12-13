@@ -318,12 +318,20 @@ void setup(void)
     Serial.printf("[UART] %d bps  RX=GPIO%d  TX=GPIO%d  RXbuf=4096 TXbuf=2048\n",
                   LINK_BAUD, PIN_UART_RX, PIN_UART_TX);
 
-    /* ---- 2. 联网 ---- */
-    bool staOK = false;
+    /* ---- 2. 联网 ----
+       热点永远开，路由器有配置才连 —— 也就是 AP+STA 同时在线。
+       以前是二选一：连上路由器就 WiFi.mode(WIFI_STA) 不开热点，
+       连不上就只开热点。结果是两个地址永远只有一个能用，
+       而大家以为"两个都能进"。 */
+    WiFi.mode(WIFI_AP_STA);
+
+    bool apOK = WiFi.softAP(AP_SSID, AP_PASS);
+    Serial.printf("[WiFi] 热点 %s : %s\n", apOK ? "已开启" : "开启失败", AP_SSID);
+    Serial.printf("[WiFi] 密码 %s\n", AP_PASS);
+    Serial.printf("[HTTP] 热点地址 http://%s/\n", WiFi.softAPIP().toString().c_str());
 
     if (STA_SSID[0] != '\0') {
         Serial.printf("[WiFi] 正在连接 \"%s\"", STA_SSID);
-        WiFi.mode(WIFI_STA);
         WiFi.begin(STA_SSID, STA_PASS);
 
         uint32_t t0 = millis();
@@ -332,23 +340,17 @@ void setup(void)
             Serial.print('.');
         }
         Serial.println();
-        staOK = (WiFi.status() == WL_CONNECTED);
-    }
 
-    if (staOK) {
-        Serial.printf("[WiFi] 已连接，IP = %s\n", WiFi.localIP().toString().c_str());
-        Serial.printf("[HTTP] 网页地址 http://%s/\n", WiFi.localIP().toString().c_str());
-        led(0, 20, 0);
+        if (WiFi.status() == WL_CONNECTED) {
+            Serial.printf("[WiFi] 路由器已连，IP = %s\n", WiFi.localIP().toString().c_str());
+            Serial.printf("[HTTP] 路由地址 http://%s/\n", WiFi.localIP().toString().c_str());
+            led(0, 20, 0);
+        } else {
+            Serial.println("[WiFi] 路由器连不上，只走热点也能开网页");
+            led(20, 20, 0);
+        }
     } else {
-        if (STA_SSID[0] != '\0') Serial.println("[WiFi] 连接失败，改用热点模式");
-
-        WiFi.mode(WIFI_AP);
-        bool apOK = WiFi.softAP(AP_SSID, AP_PASS);
-        Serial.printf("[WiFi] 热点 %s : %s\n", apOK ? "已开启" : "开启失败",
-                      AP_SSID);
-        Serial.printf("[WiFi] 密码 %s\n", AP_PASS);
-        Serial.printf("[HTTP] 网页地址 http://%s/\n",
-                      WiFi.softAPIP().toString().c_str());
+        Serial.println("[WiFi] 没配路由器（STA_SSID 是空的），只跑热点");
         led(20, 0, 0);
     }
 
@@ -360,13 +362,19 @@ void setup(void)
 
     /* ---- 4. HTTP 服务器 ---- */
     http.on("/", HTTP_GET, []() {
+        /* 网页打不开时，先看这行有没有打印出来：
+           有 → 请求已经到板子了，问题在内容/浏览器；
+           没有 → 手机根本没连上这台设备，别在代码里找。 */
+        Serial.printf("[WEB] 请求网页，内置 %u 字节\n", (unsigned)strlen(PAGE_HTML));
+
         /* 优先发 FAT 里从 GitHub 拉下来的那份，没有再回落到内置 PAGE_HTML。
-           这样改界面只要推 GitHub，板上不重烧也行；拉了半截或者格式不对
-           也不会把设备变砖，因为内置那份永远在。 */
+           阈值 20000 是有意的：正常的 index.html 有 49KB。拉了一半的文件、
+           或者 GitHub 限流页（也含 <html>，以前就是这么混进去的）都过不了这道闸，
+           所以坏文件永远盖不住内置那份，网页不会打不开。 */
         http.sendHeader("Cache-Control", "no-store, must-revalidate");
         if (FFat.exists(NE_WEB_PATH)) {
             File f = FFat.open(NE_WEB_PATH, FILE_READ);
-            if (f && f.size() > 512) {
+            if (f && f.size() >= 20000) {
                 http.streamFile(f, "text/html; charset=utf-8");
                 f.close();
                 return;
@@ -386,6 +394,17 @@ void setup(void)
     /* ---- 4.1 曲库：挂 FAT、注册 /api/list|play|ctl|del|upload ---- */
     plBegin(&http, &ws);
 
+    /* FAT 挂完之后才知道网页文件到底有没有，这一行要放在 plBegin 之后。 */
+    {
+        uint32_t wsz = 0;
+        if (FFat.exists(NE_WEB_PATH)) {
+            File wf = FFat.open(NE_WEB_PATH, FILE_READ);
+            if (wf) { wsz = wf.size(); wf.close(); }
+        }
+        Serial.printf("[WEB] FAT 网页 %u 字节 %s\n", wsz,
+                      (wsz >= 20000) ? "(用这一份)" : "(跳过，用内置)");
+    }
+
     /* ---- 4.2 联网 + MP3 ---- */
     neBegin(&http, &ws);
 
@@ -402,6 +421,13 @@ void setup(void)
     Serial.printf("[WS]   监听 %d 端口\n", WS_PORT);
 
     upLen = 0;
+    /* AP 自检放最后：这里 USB 早就稳定了，这条一定能被串口看到。
+       softAP 返回 false 就是没广播出去，手机上当然也找不到热点。 */
+    Serial.printf("[WiFi] AP 自检：%s  SSID=%s  IP=%s  模式=%d\n",
+                  apOK ? "已开启" : "开启失败",
+                  AP_SSID,
+                  WiFi.softAPIP().toString().c_str(),
+                  (int)WiFi.getMode());
     Serial.println("========================================");
     Serial.println("  就绪：让手机连 WiFi，然后打开上面的网址");
     Serial.println("========================================");

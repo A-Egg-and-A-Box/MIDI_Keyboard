@@ -561,6 +561,10 @@ static void neApiWebPull(void)
     }
     delete cli;
 
+    /* 拉回来的一律先验货，宁可报错也不能把坏网页写进 FAT。
+       之前只查了"200 + 含 <html"，可是 GitHub 的限流页、403 页也含 <html，
+       一旦写进去，FAT 里那份会盖住内置网页，网页就再也打不开了。
+       真正的 index.html 是 49KB，少于 20KB 的一律当失败。 */
     if (code != HTTP_CODE_OK) {
         String j = "{\"ok\":0,\"e\":\"HTTP ";
         j += code;
@@ -569,12 +573,18 @@ static void neApiWebPull(void)
         return;
     }
 
-    if (body.indexOf("<html") < 0 && body.indexOf("<!DOCTYPE") < 0) {
-        ne_http->send(200, "application/json", "{\"ok\":0,\"e\":\"内容不像网页\"}");
+    if (body.length() < 20000 || body.indexOf("<!DOCTYPE") < 0) {
+        String j = "{\"ok\":0,\"e\":\"内容不像网页(";
+        j += body.length();
+        j += "B)\"}";
+        ne_http->send(200, "application/json", j);
         return;
     }
 
     if (!FFat.exists("/web")) FFat.mkdir("/web");
+    /* 先删再写。FILE_WRITE 本身是截断，但如果上一次留下的是一份
+       拉了一半的文件，残留的字节会跟新内容拼在一起，最后谁也不是。 */
+    if (FFat.exists(NE_WEB_PATH)) FFat.remove(NE_WEB_PATH);
     File f = FFat.open(NE_WEB_PATH, FILE_WRITE);
     if (!f) {
         ne_http->send(200, "application/json", "{\"ok\":0,\"e\":\"写不进 FAT\"}");
@@ -593,9 +603,19 @@ static void neApiWebPull(void)
 /* 网页存不存在、多大 */
 static void neApiWebInfo(void)
 {
+    uint32_t sz = 0;
+    uint8_t  has = FFat.exists(NE_WEB_PATH) ? 1 : 0;
+
+    if (has) {
+        File f = FFat.open(NE_WEB_PATH, FILE_READ);
+        if (f) { sz = f.size(); f.close(); }
+    }
+
     String j = "{\"ok\":1,\"has\":";
-    j += FFat.exists(NE_WEB_PATH) ? 1 : 0;
-    j += ",\"sz\":0,\"url\":\"";
+    j += has;
+    j += ",\"sz\":";
+    j += sz;
+    j += ",\"url\":\"";
     j += NE_WEB_URL;
     j += "\"}";
     ne_http->sendHeader("Cache-Control", "no-store");
