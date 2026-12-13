@@ -65,6 +65,32 @@ static uint8_t  player_prog_lock = 0;
    否则网页每次刷新都会被"固定 125"拽回去。 */
 static uint8_t  out_volume = 125;
 
+/* MP3 播放通道状态。VS1053 的实时 MIDI 补丁和 MP3 解码互斥，
+   所以放歌时必须先卸补丁（audio_mode = 1），此时弹琴不出声；
+   切回 0 会重新加载补丁并把参数重新铺一遍。 */
+static uint8_t  audio_mode = 0;
+static uint32_t last_audio_tick = 0;
+
+/* 进/出 MP3 模式都集中在这里，避免多处切换导致补丁状态错乱 */
+static void link_audio_switch(uint8_t on)
+{
+	if (on && !audio_mode)
+	{
+		VS1053_Audio_Enter(&hvs1053);
+		audio_mode = 1;
+	}
+	else if (!on && audio_mode)
+	{
+		VS1053_Audio_Exit(&hvs1053);
+		audio_mode = 0;
+		if (MIDI_Param != 0)
+		{
+			MIDI_Set_all(MIDI_Param);        /* 补丁重载后参数是默认值，要重新铺 */
+		}
+	}
+	last_audio_tick = HAL_GetTick();
+}
+
 /* ===========================================================================
  * CRC8：多项式 0x07，初值 0x00（和常见的 Dallas/1-Wire CRC8 同一套参数）
  * 逐位算，不用查表 —— 16 字节的表能省，但代码更短更清楚。
@@ -95,7 +121,9 @@ static uint8_t crc8_update(uint8_t crc, uint8_t data)
  * ========================================================================= */
 static void link_send(uint8_t type, const uint8_t *pay, uint8_t len)
 {
-	uint8_t buf[6 + LINK_MAX_PAYLOAD + 1];   /* 帧头2 + 版本 + 类型 + 序号 + 长度 + 载荷 + 校验 */
+	/* 静态而不是栈上：LEN 上限提到 255 之后这个数组有 262 字节，
+	   而栈总共 1KB，放栈上一嵌套就危险。发送路径是单线程的，静态安全。 */
+	static uint8_t buf[6 + LINK_MAX_PAYLOAD + 1];   /* 帧头2 + 版本 + 类型 + 序号 + 长度 + 载荷 + 校验 */
 	uint8_t n = 0;
 	uint8_t crc = 0;
 	uint8_t i;
@@ -346,6 +374,34 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		player_prog_lock = 0;              /* 停了就解开，下一首照常还原配器 */
 		break;
 
+	case LINK_T_AUDIO_CTL:
+		/* ESP32 要开始/结束放 MP3 */
+		if (len >= 1)
+		{
+			link_audio_switch(pay[0] ? 1 : 0);
+			ack[0] = type;
+			ack[1] = 0;
+			link_send(LINK_T_ACK, ack, 2);
+		}
+		break;
+
+	case LINK_T_AUDIO:
+		/* 一块 MP3 码流，直接灌进 VS1053 的 SDI */
+		if (len > 0)
+		{
+			if (!audio_mode)
+			{
+				link_audio_switch(1);
+			}
+			VS1053_SendData(&hvs1053, pay, len);
+			last_audio_tick = HAL_GetTick();
+		}
+		/* 流控：每块回一个"可以继续"，ESP32 收到才发下一块。
+		   921600 下这一来一回约 3ms，250 字节/块 ≈ 60KB/s，够 320kbps。 */
+		ack[0] = 1;
+		link_send(LINK_T_AUDIO_ACK, ack, 1);
+		break;
+
 	case LINK_T_HELLO:
 		/* 上位机握手：回 ACK，并把当前状态和参数全推一遍，网页拿到的就是真值 */
 		ack[0] = type;
@@ -508,6 +564,14 @@ void Link_Poll(void)
 
 	/* 每 500ms 主动推一次状态和参数，网页端即使自己不轮询也能保持同步 */
 	now = HAL_GetTick();
+
+	/* MP3 看门狗：ESP32 断线/网页关掉后不会再有 AUDIO 帧，
+	   如果不自动退出，芯片会一直停在"放歌模式"，琴就永远弹不响了。 */
+	if (audio_mode && (uint32_t)(now - last_audio_tick) > 3000)
+	{
+		link_audio_switch(0);
+	}
+
 	if ((uint32_t)(now - last_report_tick) >= 500)
 	{
 		last_report_tick = now;

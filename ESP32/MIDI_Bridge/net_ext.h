@@ -1,0 +1,441 @@
+#ifndef NET_EXT_H
+#define NET_EXT_H
+
+/* ============================================================================
+ *  net_ext.h —— 联网扩展：连路由器、从 GitHub 拉网页、放 MP3
+ *
+ *  三件事都放这一个头文件，因为它们互相依赖：
+ *    · 要放 MP3，串口得是 921600（在 .ino 的 Serial1.begin 里设）
+ *    · 要连路由器，就得把 WiFi 从纯 AP 改成 AP+STA
+ *    · 要从 GitHub 拉网页，必须已经连上路由器（热点模式没有外网）
+ *
+ *  MP3 走的是"分块 + 逐块 ACK"的流控：
+ *    ESP32 发一块 240 字节 → STM32 写进 VS1053 的 SDI → 回一个 AUDIO_ACK
+ *    → ESP32 才发下一块。
+ *  921600 下一来一回约 3ms，算下来 60~70KB/s，放 320kbps 的歌都不卡。
+ *  不做流控的话 STM32 的 DMA 环和 VS1053 的流缓冲都会被冲爆，声音会断续。
+ * ========================================================================== */
+
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <Preferences.h>
+#include <FFat.h>
+
+#define NE_MP3_DIR    "/mp3"
+#define NE_WEB_PATH   "/web/index.html"
+#define NE_WEB_URL    "https://raw.githubusercontent.com/A-Egg-and-A-Box/MIDI_Keyboard/main/ESP32/web/index.html"
+#define NE_CHUNK      240          /* 一个 AUDIO 帧装多少字节码流 */
+
+/* ---------------- 与 STM32 的帧类型（要和 link.h 对齐） ---------------- */
+#define NE_T_AUDIO     0x0F
+#define NE_T_AUDIO_CTL 0x10
+#define NE_T_AUDIO_ACK 0x11
+#define NE_T_ACK       0x7F
+
+static WebServer        *ne_http = nullptr;
+static WebSocketsServer *ne_ws   = nullptr;
+
+/* ---------------- WiFi ---------------- */
+static Preferences nePrefs;
+static String  neSsid, nePass;
+static uint8_t neSta = 0;              /* 0=没配 1=连接中 2=已连 3=失败 */
+static uint32_t neStaTs = 0;
+
+/* ---------------- MP3 播放状态机 ---------------- */
+static File    neFile;
+static String  neName;
+static uint8_t nePlay = 0;             /* 0=空闲 1=等CTL应答 2=发数据 3=等块应答 4=等收尾应答 */
+static uint32_t neTotal = 0, neSent = 0, neLastAct = 0;
+static volatile uint8_t neAudioAck = 0;
+static volatile uint8_t neCtlAck   = 0;
+
+/* ---------------- 上行字节的镜像解析：只为了抓 ACK ---------------- */
+static uint8_t neAckSt = 0, neAckType = 0;
+
+static void neFeedAck(uint8_t c)
+{
+    switch (neAckSt) {
+    case 0: neAckSt = (c == 0xA5) ? 1 : 0; break;
+    case 1: neAckSt = (c == 0x5A) ? 2 : ((c == 0xA5) ? 1 : 0); break;
+    case 2: neAckSt = (c == 0x01) ? 3 : 0; break;
+    case 3:                                  /* TYPE */
+        if (c == NE_T_AUDIO_ACK || c == NE_T_ACK) { neAckType = c; neAckSt = 4; }
+        else neAckSt = 0;
+        break;
+    case 4: neAckSt = 5; break;              /* SEQ */
+    case 5: neAckSt = (c >= 1) ? 6 : 0; break;   /* LEN，至少要 1 字节载荷 */
+    case 6:                                  /* 载荷第 1 字节 */
+        if (neAckType == NE_T_AUDIO_ACK) neAudioAck = 1;
+        else                             neCtlAck   = 1;
+        neAckSt = 0;
+        break;
+    default: neAckSt = 0; break;
+    }
+}
+
+/* ============================================================================
+ *  WiFi：AP + STA 双模
+ * ========================================================================== */
+static void neStaApply(void)
+{
+    if (neSsid.length() == 0) { neSta = 0; return; }
+
+    WiFi.mode(WIFI_AP_STA);            /* 热点照旧，额外挂一个 STA */
+    WiFi.begin(neSsid.c_str(), nePass.c_str());
+    neSta = 1;
+    neStaTs = millis();
+}
+
+static void neWifiLoop(void)
+{
+    if (neSta == 1) {
+        if (WiFi.status() == WL_CONNECTED) {
+            neSta = 2;
+        } else if ((uint32_t)(millis() - neStaTs) > 15000) {
+            neSta = 3;                  /* 15 秒连不上就认输，别一直卡在连接中 */
+        }
+    } else if (neSta == 2) {
+        if (WiFi.status() != WL_CONNECTED) {   /* 掉线了就重连 */
+            neSta = 3;
+            neStaTs = millis();
+        }
+    } else if (neSta == 3) {
+        if ((uint32_t)(millis() - neStaTs) > 20000) {
+            neStaApply();
+        }
+    }
+}
+
+/* ============================================================================
+ *  MP3 播放
+ * ========================================================================== */
+static void neMp3Stop(void)
+{
+    if (nePlay != 0) {
+        uint8_t p = 0;
+        plSendFrame(NE_T_AUDIO_CTL, &p, 1);   /* 告诉 STM32 回 MIDI 模式 */
+    }
+    if (neFile) neFile.close();
+    nePlay = 0;
+    neSent = 0;
+    neTotal = 0;
+}
+
+static void neMp3Start(const String &name)
+{
+    if (nePlay != 0) neMp3Stop();
+
+    String p = String(NE_MP3_DIR) + "/" + name;
+    neFile = FFat.open(p.c_str(), FILE_READ);
+    if (!neFile) return;
+
+    neName  = name;
+    neTotal = neFile.size();
+    neSent  = 0;
+
+    uint8_t on = 1;
+    plSendFrame(NE_T_AUDIO_CTL, &on, 1);
+    neCtlAck = 0;
+    nePlay = 1;
+    neLastAct = millis();
+}
+
+static void neMp3Chunk(void)
+{
+    if (!neFile) { nePlay = 0; return; }
+
+    uint8_t buf[NE_CHUNK];
+    int n = neFile.read(buf, NE_CHUNK);
+
+    if (n <= 0) {                             /* 文件读完，收尾 */
+        uint8_t off = 0;
+        plSendFrame(NE_T_AUDIO_CTL, &off, 1);
+        neCtlAck = 0;
+        nePlay = 4;
+        neLastAct = millis();
+        return;
+    }
+
+    plSendFrame(NE_T_AUDIO, buf, (uint8_t)n);
+    neSent += n;
+    neAudioAck = 0;
+    nePlay = 3;
+    neLastAct = millis();
+}
+
+static void neMp3Loop(void)
+{
+    if (nePlay == 0) return;
+
+    /* 5 秒没有任何进展就强行收场，避免卡死时琴永远弹不响 */
+    if ((uint32_t)(millis() - neLastAct) > 5000) {
+        uint8_t off = 0;
+        plSendFrame(NE_T_AUDIO_CTL, &off, 1);
+        if (neFile) neFile.close();
+        nePlay = 0;
+        return;
+    }
+
+    if (nePlay == 1 && neCtlAck) { neCtlAck = 0; nePlay = 2; }
+    if (nePlay == 2)             { neMp3Chunk(); return; }
+    if (nePlay == 3 && neAudioAck) { neAudioAck = 0; nePlay = 2; return; }
+
+    if (nePlay == 4 && neCtlAck) {            /* 收尾确认，关闭文件 */
+        neCtlAck = 0;
+        if (neFile) neFile.close();
+        nePlay = 0;
+    }
+}
+
+/* ============================================================================
+ *  HTTP 接口
+ * ========================================================================== */
+static String neJsonEsc(const String &s)
+{
+    String o;
+    for (size_t i = 0; i < s.length(); i++) {
+        char c = s[i];
+        if (c == '"' || c == '\\') o += '\\';
+        o += c;
+    }
+    return o;
+}
+
+static void neApiNet(void)
+{
+    String j = "{\"sta\":";
+    j += neSta;
+    j += ",\"ssid\":\"";
+    j += neJsonEsc(neSsid);
+    j += "\",\"ip\":\"";
+    j += (neSta == 2) ? WiFi.localIP().toString() : String("");
+    j += "\",\"ap\":\"";
+    j += WiFi.softAPIP().toString();
+    j += "\",\"rssi\":";
+    j += (neSta == 2) ? WiFi.RSSI() : 0;
+    j += "}";
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", j);
+}
+
+static void neApiNetSet(void)
+{
+    String s = ne_http->arg("ssid");
+    String p = ne_http->arg("pass");
+
+    if (s.length() > 0) {
+        nePrefs.putString("ssid", s);
+        nePrefs.putString("pass", p);
+        neSsid = s;
+        nePass = p;
+        neStaApply();
+    }
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", "{\"ok\":1}");
+}
+
+/* ---- MP3 列表 ---- */
+static void neApiMp3List(void)
+{
+    String j = "{\"ok\":1,\"tot\":";
+    j += (nePlay != 0) ? neTotal : 0;
+    j += ",\"pos\":";
+    j += (nePlay != 0) ? neSent : 0;
+    j += ",\"cur\":\"";
+    j += (nePlay != 0) ? neJsonEsc(neName) : String("");
+    j += "\",\"list\":[";
+
+    File d = FFat.open(NE_MP3_DIR);
+    bool first = true;
+    if (d && d.isDirectory()) {
+        File f = d.openNextFile();
+        while (f) {
+            if (!f.isDirectory()) {
+                if (!first) j += ',';
+                j += "{\"n\":\"";
+                j += neJsonEsc(String(f.name()));
+                j += "\",\"sz\":";
+                j += (uint32_t)f.size();
+                j += "}";
+                first = false;
+            }
+            f = d.openNextFile();
+        }
+    }
+    j += "]}";
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", j);
+}
+
+static void neApiMp3Play(void)
+{
+    String n = ne_http->arg("n");
+    if (n.length() == 0) { ne_http->send(400, "application/json", "{\"ok\":0}"); return; }
+    neMp3Start(n);
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", (nePlay != 0) ? "{\"ok\":1}" : "{\"ok\":0}");
+}
+
+static void neApiMp3Ctl(void)
+{
+    String a = ne_http->arg("a");
+    if (a == "stop") neMp3Stop();
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", "{\"ok\":1}");
+}
+
+static void neApiMp3Del(void)
+{
+    String n = ne_http->arg("n");
+    if (n.length()) {
+        String p = String(NE_MP3_DIR) + "/" + n;
+        if (nePlay != 0 && n == neName) neMp3Stop();
+        FFat.remove(p.c_str());
+    }
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", "{\"ok\":1}");
+}
+
+/* 网页试听用：把 FAT 里的 mp3 原样吐出去 */
+static void neApiMp3File(void)
+{
+    String n = ne_http->arg("n");
+    String p = String(NE_MP3_DIR) + "/" + n;
+    if (n.length() == 0 || !FFat.exists(p)) {
+        ne_http->send(404, "text/plain", "no file");
+        return;
+    }
+    File f = FFat.open(p, FILE_READ);
+    if (!f) { ne_http->send(500, "text/plain", "open fail"); return; }
+    ne_http->sendHeader("Cache-Control", "max-age=600");
+    ne_http->streamFile(f, "audio/mpeg");
+    f.close();
+}
+
+static File neUpFile;
+
+static void neUpHandle(void)
+{
+    HTTPUpload &up = ne_http->upload();
+
+    if (up.status == UPLOAD_FILE_START) {
+        neMp3Stop();                        /* 上传时别放，串口会堵 */
+        if (!FFat.exists(NE_MP3_DIR)) FFat.mkdir(NE_MP3_DIR);
+        String p = String(NE_MP3_DIR) + "/" + up.filename;
+        neUpFile = FFat.open(p.c_str(), FILE_WRITE);
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+        if (neUpFile) neUpFile.write(up.buf, up.currentSize);
+    } else if (up.status == UPLOAD_FILE_END) {
+        if (neUpFile) neUpFile.close();
+    }
+}
+
+static void neApiMp3Up(void)
+{
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", "{\"ok\":1}");
+}
+
+/* ---- 从 GitHub 拉网页 ---- */
+static void neApiWebPull(void)
+{
+    if (neSta != 2) {
+        ne_http->send(503, "application/json", "{\"ok\":0,\"e\":\"没连上路由器\"}");
+        return;
+    }
+
+    WiFiClientSecure *cli = new WiFiClientSecure();
+    cli->setInsecure();                     /* 只读公开文件，不校验证书，省 40KB */
+    HTTPClient https;
+    https.setTimeout(15000);
+    https.setConnectTimeout(8000);
+
+    int code = 0;
+    String body;
+
+    if (https.begin(*cli, NE_WEB_URL)) {
+        code = https.GET();
+        if (code == HTTP_CODE_OK) {
+            body = https.getString();
+        }
+        https.end();
+    }
+    delete cli;
+
+    if (code != HTTP_CODE_OK) {
+        String j = "{\"ok\":0,\"e\":\"HTTP ";
+        j += code;
+        j += "\"}";
+        ne_http->send(200, "application/json", j);
+        return;
+    }
+
+    if (body.indexOf("<html") < 0 && body.indexOf("<!DOCTYPE") < 0) {
+        ne_http->send(200, "application/json", "{\"ok\":0,\"e\":\"内容不像网页\"}");
+        return;
+    }
+
+    if (!FFat.exists("/web")) FFat.mkdir("/web");
+    File f = FFat.open(NE_WEB_PATH, FILE_WRITE);
+    if (!f) {
+        ne_http->send(200, "application/json", "{\"ok\":0,\"e\":\"写不进 FAT\"}");
+        return;
+    }
+    f.print(body);
+    f.close();
+
+    String j = "{\"ok\":1,\"sz\":";
+    j += body.length();
+    j += "}";
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", j);
+}
+
+/* 网页存不存在、多大 */
+static void neApiWebInfo(void)
+{
+    String j = "{\"ok\":1,\"has\":";
+    j += FFat.exists(NE_WEB_PATH) ? 1 : 0;
+    j += ",\"sz\":0,\"url\":\"";
+    j += NE_WEB_URL;
+    j += "\"}";
+    ne_http->sendHeader("Cache-Control", "no-store");
+    ne_http->send(200, "application/json", j);
+}
+
+/* ============================================================================
+ *  初始化
+ * ========================================================================== */
+static void neBegin(WebServer *h, WebSocketsServer *w)
+{
+    ne_http = h;
+    ne_ws   = w;
+
+    nePrefs.begin("netcfg", false);
+    neSsid = nePrefs.getString("ssid", "");
+    nePass = nePrefs.getString("pass", "");
+
+    if (!FFat.exists(NE_MP3_DIR)) FFat.mkdir(NE_MP3_DIR);
+
+    ne_http->on("/api/net",      HTTP_GET,  neApiNet);
+    ne_http->on("/api/net",      HTTP_POST, neApiNetSet);
+    ne_http->on("/api/mp3list",  HTTP_GET,  neApiMp3List);
+    ne_http->on("/api/mp3play",  HTTP_POST, neApiMp3Play);
+    ne_http->on("/api/mp3ctl",   HTTP_POST, neApiMp3Ctl);
+    ne_http->on("/api/mp3del",   HTTP_POST, neApiMp3Del);
+    ne_http->on("/api/webinfo",  HTTP_GET,  neApiWebInfo);
+    ne_http->on("/api/webpull",  HTTP_POST, neApiWebPull);
+    ne_http->on("/api/mp3file",  HTTP_GET,  neApiMp3File);
+    ne_http->on("/api/mp3up",    HTTP_POST, neApiMp3Up, neUpHandle);
+
+    if (neSsid.length()) neStaApply();
+}
+
+static void neLoop(void)
+{
+    neWifiLoop();
+    neMp3Loop();
+}
+
+#endif

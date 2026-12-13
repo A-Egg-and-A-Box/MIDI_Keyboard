@@ -89,7 +89,7 @@ static const char *STA_PASS = "";
  *   ESP32 GPIO18 (TX) ──→ STM32 PB11 (USART3_RX) */
 #define PIN_UART_RX   17
 #define PIN_UART_TX   18
-#define LINK_BAUD     115200
+#define LINK_BAUD     921600        /* MP3 码流要走这条线，115200 跑不动 */
 
 #define HTTP_PORT     80
 #define WS_PORT       81
@@ -107,6 +107,10 @@ WebSocketsServer ws(WS_PORT);
 /* 曲库与播放器：FAT 分区存 .mid，解析成事件表，按毫秒把 NOTE 帧喂给 STM32。
    以前这套活在 STM32 里（6KB Flash + 20ms 定时器 + 录制向导），现在搬过来了。 */
 #include "midi_player.h"
+
+/* 联网扩展：连路由器、从 GitHub 拉网页、放 MP3。
+   要放在 midi_player.h 之后——它用到了那边声明的 plSendFrame()。 */
+#include "net_ext.h"
 
 /* ===========================================================================
  *  3. 状态灯
@@ -170,6 +174,8 @@ static void uartPump(void)
 
         upBuf[upLen++] = (uint8_t)c;
         lastByteTs = millis();
+
+        neFeedAck((uint8_t)c);      /* 顺带镜像解析，只为抓 STM32 的流控 ACK */
     }
 
     /* 再判断要不要发出去：攒满了，或者线路已经安静 3ms 了 */
@@ -201,9 +207,9 @@ static uint8_t crc8Upd(uint8_t crc, uint8_t dat)
 
 void plSendFrame(uint8_t type, const uint8_t *p, uint8_t n)
 {
-    if (n > 16) return;
+    if (n > 250) return;                 /* 帧长上限：6 字节头 + 250 + CRC */
 
-    uint8_t buf[24];
+    uint8_t buf[258];
     uint8_t i = 0;
     uint8_t c = 0;
 
@@ -457,6 +463,52 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
 
     <div class="songs" id="songs"></div>
     <div class="tip" id="songTip">曲子存在 ESP32 的 9MB Flash 里，断电不丢。点列表里的曲子直接播放，播放时可以同时弹琴。</div>
+  </div>
+
+  <div class="card">
+    <h2>MP3<em id="mp3Info">读取中…</em></h2>
+    <div class="btns" style="margin-bottom:11px">
+      <button class="btn primary" id="bMp3Up" onclick="document.getElementById('mp3In').click()">上传 .mp3 / .wav</button>
+      <button class="btn" onclick="loadMp3()">刷新</button>
+      <input type="file" id="mp3In" accept=".mp3,.wav,.m4a" multiple style="display:none">
+    </div>
+
+    <div class="np">
+      <div class="nptop">
+        <span id="mp3Name">未在播放</span>
+        <span id="mp3Pos">--</span>
+      </div>
+      <div class="bar"><i id="mp3Bar"></i></div>
+      <div class="btns" style="margin-top:10px">
+        <button class="btn" onclick="stopMp3()">停止</button>
+        <button class="btn" onclick="loadMp3()">状态</button>
+      </div>
+    </div>
+
+    <div class="songs" id="mp3songs"></div>
+    <div class="tip">
+      放 MP3 时 VS1053 要卸掉实时 MIDI 补丁，<b>这时候弹琴不出声</b>；停止后自动切回，约 1 秒。
+      码流走串口 921600，一首 4 分钟的 128kbps 歌大约 3.8MB。
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>联网<em id="netIp">未连接</em></h2>
+    <div class="row"><label>WiFi</label>
+      <input id="netSsid" placeholder="家里的 WiFi 名" autocomplete="off"
+             style="flex:1;background:#0d1117;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:8px 10px;font-size:13px"></div>
+    <div class="row"><label>密码</label>
+      <input id="netPass" type="password" placeholder="密码" autocomplete="off"
+             style="flex:1;background:#0d1117;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:8px 10px;font-size:13px"></div>
+    <div class="btns" style="margin-top:11px">
+      <button class="btn primary" onclick="netSave()">保存并连接</button>
+      <button class="btn" onclick="netInfo()">查状态</button>
+      <button class="btn" onclick="webPull()">从 GitHub 更新网页</button>
+    </div>
+    <div class="tip" id="netTip">
+      连上路由器后，手机也连同一个 WiFi，用 <code>midi.local</code> 或路由器分的 IP 打开本页，
+      这样既能控制键盘又能上网。热点 <code>192.168.4.1</code> 照旧可用。
+    </div>
   </div>
 
   <div class="card">
@@ -989,6 +1041,150 @@ function togglePause(){
   else if (plState === 2) songCtl('resume');
 }
 
+/* ---------------------------------------------------------------------------
+ *  MP3 曲库 + 联网
+ *  MP3 走的是"传码流给 VS1053 解码"，和弹琴互斥；另外提供一个网页试听
+ *  （手机自己解码，声音从手机出，用来快速挑歌）。
+ * ------------------------------------------------------------------------- */
+let mp3Timer = null;
+
+function loadMp3(){
+  fetch('/api/mp3list').then(r => r.json()).then(function(o){
+    const box = document.getElementById('mp3songs');
+    const info = document.getElementById('mp3Info');
+    if (!o.list || !o.list.length){
+      box.innerHTML = '<div class="empty">还没有 MP3，点上面「上传 .mp3」</div>';
+      info.textContent = '空';
+      return;
+    }
+    info.textContent = o.list.length + ' 首';
+    let h = '';
+    for (let i = 0; i < o.list.length; i++){
+      const s = o.list[i];
+      h += '<div class="song"><span class="nm" onclick="playMp3(\'' +
+           s.n.replace(/'/g, "\\'") + '\')">' + s.n + '</span>' +
+           '<span class="sz">' + fmtSize(s.sz) + '</span>' +
+           '<button class="del" title="试听" onclick="listenMp3(\'' +
+           s.n.replace(/'/g, "\\'") + '\')">&#9835;</button>' +
+           '<button class="del" title="删除" onclick="delMp3(\'' +
+           s.n.replace(/'/g, "\\'") + '\')">&times;</button></div>';
+    }
+    box.innerHTML = h;
+
+    if (o.cur){
+      const pct = o.tot ? Math.min(100, Math.floor(o.pos * 100 / o.tot)) : 0;
+      document.getElementById('mp3Name').textContent = o.cur;
+      document.getElementById('mp3Pos').textContent = pct + '%';
+      document.getElementById('mp3Bar').style.width = pct + '%';
+    }
+  }).catch(function(e){ log('er', '读取 MP3 列表失败：' + e); });
+}
+
+function pollMp3(){
+  fetch('/api/mp3list').then(r => r.json()).then(function(o){
+    if (o.cur){
+      const pct = o.tot ? Math.min(100, Math.floor(o.pos * 100 / o.tot)) : 0;
+      document.getElementById('mp3Name').textContent = o.cur;
+      document.getElementById('mp3Pos').textContent = pct + '% (' + fmtSize(o.pos) + ' / ' + fmtSize(o.tot) + ')';
+      document.getElementById('mp3Bar').style.width = pct + '%';
+      if (!mp3Timer) mp3Timer = setInterval(pollMp3, 1000);
+    } else {
+      document.getElementById('mp3Name').textContent = '未在播放';
+      document.getElementById('mp3Pos').textContent = '--';
+      document.getElementById('mp3Bar').style.width = '0%';
+      if (mp3Timer){ clearInterval(mp3Timer); mp3Timer = null; }
+    }
+  }).catch(function(){});
+}
+
+function playMp3(name){
+  log('tx', 'MP3 → 键盘音箱：《' + name + '》');
+  post('/api/mp3play?n=' + encodeURIComponent(name)).then(function(){
+    setTimeout(pollMp3, 400);
+  }).catch(function(e){ log('er', '请求失败：' + e); });
+}
+
+function stopMp3(){
+  post('/api/mp3ctl?a=stop').then(function(){ pollMp3(); });
+}
+
+function delMp3(name){
+  if (!confirm('删掉《' + name + '》？')) return;
+  post('/api/mp3del?n=' + encodeURIComponent(name)).then(function(){ loadMp3(); });
+}
+
+/* 试听：<audio> 直接拉 /api/mp3file，声音从手机出，不经过串口 */
+let listenEl = null;
+function listenMp3(name){
+  if (listenEl){ listenEl.pause(); listenEl = null; }
+  listenEl = new Audio('/api/mp3file?n=' + encodeURIComponent(name));
+  listenEl.play().catch(function(e){ log('er', '试听失败：' + e); });
+  log('rx', '手机试听《' + name + '》');
+}
+
+function upMp3(files){
+  if (!files.length) return;
+  let i = 0;
+  const next = function(){
+    if (i >= files.length){ loadMp3(); return; }
+    const f = files[i++];
+    document.getElementById('mp3Info').textContent = '上传 ' + i + '/' + files.length + '…';
+    const fd = new FormData();
+    fd.append('f', f, f.name);
+    fetch('/api/mp3up', { method: 'POST', body: fd })
+      .then(function(){ next(); })
+      .catch(function(e){ log('er', '上传失败：' + e); next(); });
+  };
+  next();
+}
+
+/* ---- 联网 ---- */
+function netInfo(){
+  fetch('/api/net').then(r => r.json()).then(function(o){
+    const el = document.getElementById('netIp');
+    if (o.sta === 2){
+      el.textContent = o.ip;
+      document.getElementById('netTip').innerHTML =
+        '已连上 <b>' + (o.ssid || '') + '</b>，IP <code>' + o.ip +
+        '</code>（信号 ' + o.rssi + ' dBm）。手机连同一个 WiFi，用这个 IP 或 <code>midi.local</code> 打开。';
+    } else if (o.sta === 1){
+      el.textContent = '连接中…';
+    } else if (o.sta === 3){
+      el.textContent = '连接失败';
+    } else {
+      el.textContent = '未配置';
+    }
+    if (o.ssid) document.getElementById('netSsid').value = o.ssid;
+  }).catch(function(e){ log('er', '查网络失败：' + e); });
+}
+
+function netSave(){
+  const s = document.getElementById('netSsid').value.trim();
+  const p = document.getElementById('netPass').value;
+  if (!s){ alert('先填 WiFi 名'); return; }
+  document.getElementById('netIp').textContent = '连接中…';
+  fetch('/api/net?ssid=' + encodeURIComponent(s) + '&pass=' + encodeURIComponent(p),
+        { method: 'POST' })
+    .then(function(){ setTimeout(netInfo, 3000); });
+}
+
+function webPull(){
+  const tip = document.getElementById('netTip');
+  const old = tip.innerHTML;
+  tip.textContent = '正在从 GitHub 下载网页…（最多 15 秒）';
+  post('/api/webpull').then(function(j){
+    if (j.ok){
+      tip.innerHTML = '更新成功，' + fmtSize(j.sz) + '。刷新页面生效。';
+      log('rx', '网页已更新：' + fmtSize(j.sz));
+    } else {
+      tip.innerHTML = '失败：' + (j.e || '未知') + '<br>' + old;
+      log('er', '拉网页失败：' + (j.e || ''));
+    }
+  }).catch(function(e){
+    tip.innerHTML = '请求失败：' + e + '<br>' + old;
+  });
+}
+
 /* ESP32 那边在放什么、放到哪，全部以它推送的为准 */
 function applyPlayer(p){
   plState  = p.s;
@@ -1106,6 +1302,12 @@ buildKeys();
 syncParams();
 connect();
 loadSongs();
+loadMp3();
+netInfo();
+document.getElementById('mp3In').addEventListener('change', function(){
+  upMp3(this.files);
+  this.value = '';
+});
 log('tx', '页面已加载，正在连接 WebSocket…');
 </script>
 </body>
@@ -1174,9 +1376,19 @@ void setup(void)
 
     /* ---- 4. HTTP 服务器 ---- */
     http.on("/", HTTP_GET, []() {
-        /* 明确禁缓存：不然手机浏览器会一直拿旧页面，
-           STM32 加了新帧类型、网页跟着改了，用户还看着上一版。 */
+        /* 优先发 FAT 里从 GitHub 拉下来的那份，没有再回落到内置 PAGE_HTML。
+           这样改界面只要推 GitHub，板上不重烧也行；拉了半截或者格式不对
+           也不会把设备变砖，因为内置那份永远在。 */
         http.sendHeader("Cache-Control", "no-store, must-revalidate");
+        if (FFat.exists(NE_WEB_PATH)) {
+            File f = FFat.open(NE_WEB_PATH, FILE_READ);
+            if (f && f.size() > 512) {
+                http.streamFile(f, "text/html; charset=utf-8");
+                f.close();
+                return;
+            }
+            if (f) f.close();
+        }
         http.send(200, "text/html; charset=utf-8", PAGE_HTML);
     });
 
@@ -1189,6 +1401,9 @@ void setup(void)
 
     /* ---- 4.1 曲库：挂 FAT、注册 /api/list|play|ctl|del|upload ---- */
     plBegin(&http, &ws);
+
+    /* ---- 4.2 联网 + MP3 ---- */
+    neBegin(&http, &ws);
 
     http.onNotFound([]() {
         http.send(404, "text/plain", "not found");
@@ -1214,4 +1429,5 @@ void loop(void)
     ws.loop();
     uartPump();
     playerPump();          /* 曲库播放的时间调度，误差 1~3ms */
+    neLoop();              /* WiFi 重连 + MP3 分块流控 */
 }

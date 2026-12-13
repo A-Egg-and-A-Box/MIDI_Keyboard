@@ -42,10 +42,12 @@
 #define LINK_SOF1            0xA5
 #define LINK_SOF2            0x5A
 #define LINK_VER             0x01
-#define LINK_MAX_PAYLOAD     16
+#define LINK_MAX_PAYLOAD     255
 
-/* USART3 的 DMA 环形接收缓冲长度，CubeMX 里 USART3_RX 的 DMA 也要设成这个数 */
-#define LINK_RX_BUF          128
+/* USART3 的 DMA 环形接收缓冲长度。
+   921600 下一字节 1.1us，128 字节只够 0.14ms —— 中断太密。
+   1024 字节 = 1.1ms 一次半满中断，余量足够。 */
+#define LINK_RX_BUF          1024
 
 /* ---------------- 报文类型（TYPE） ---------------- */
 #define LINK_T_MIDI_RAW      0x01   /* 直接透传原始 MIDI 消息：CMD, D1, D2              */
@@ -60,6 +62,9 @@
 #define LINK_T_DIAG          0x0C   /* 诊断上报：OLED_ONLINE, 保留                       */
 #define LINK_T_CH_PROG       0x0D   /* 换某个通道的音色：CH, PROG                        */
 #define LINK_T_PANIC         0x0E   /* 所有通道 All Notes Off，无载荷                    */
+#define LINK_T_AUDIO         0x0F   /* ESP32→STM32：一串 MP3 字节（最多 250 个）         */
+#define LINK_T_AUDIO_CTL     0x10   /* ESP32→STM32：0=结束回MIDI 1=开始播MP3            */
+#define LINK_T_AUDIO_ACK     0x11   /* STM32→ESP32：流控应答，1 字节状态                */
 #define LINK_T_ACK           0x7F   /* 应答：被应答的 TYPE, 结果(0=成功)                  */
 
 /* ---------------- 参数编号（PARAM_SET / PARAM_RPT 里的 ID） ---------------- */

@@ -17,6 +17,11 @@ void VS1053_MIDI_SetReverb(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t r
 void VS1053_MIDI_SetChorus(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t chorus);
 void VS1053_MIDI_SetExpression(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t expression);
 
+/* --- MP3 解码模式（和实时 MIDI 互斥，切一次要几百毫秒） --- */
+void VS1053_Audio_Enter(VS1053_HandleTypeDef *hvs);   /* 复位、不加载 MIDI 补丁 */
+void VS1053_Audio_Exit(VS1053_HandleTypeDef *hvs);    /* 重新加载 MIDI 补丁 */
+void VS1053_SendData(VS1053_HandleTypeDef *hvs, const uint8_t *buf, uint16_t len);
+
 /*
  * 参考音名表，当前未启用
  * 音高和MIDI编号的对应如下,其中(C_1)表示(C-1),(D_1)表示(D-1),以此类推。

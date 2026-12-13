@@ -35,7 +35,11 @@ void MX_USART3_UART_Init(void)
 
   /* USER CODE END USART3_Init 1 */
   huart3.Instance = USART3;
-  huart3.Init.BaudRate = 115200;
+  /* 921600：MP3 码流要走这条线，115200（11.25KB/s）跑不动 128kbps 的歌。
+     APB1 36MHz / 921600 = 39.0625，BRR 误差为 0，是全系列里少见的整点。
+     ⚠ CubeMX 里也要把 USART3 的 Baud Rate 改成 921600，
+       否则下次 GENERATE CODE 会把这里改回 115200。 */
+  huart3.Init.BaudRate = 921600;
   huart3.Init.WordLength = UART_WORDLENGTH_8B;
   huart3.Init.StopBits = UART_STOPBITS_1;
   huart3.Init.Parity = UART_PARITY_NONE;

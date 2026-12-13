@@ -126,6 +126,42 @@ void VS1053_MIDI_SetExpression(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8
 		VS1053_MIDI_ControlChange(hvs, channel, 11, expression);                  //设置表情
 }
 
+/* ===========================================================================
+ *  MP3 解码模式（和实时 MIDI 模式互斥）
+ *
+ *  VS1053 的行为是二选一：
+ *    - 加载了 realtime MIDI 补丁 → 只能吃 MIDI 消息，不认 MP3 码流
+ *    - 没加载补丁（SCI_MODE 只有 SDINEW）→ 是普通解码器，吃 MP3/WAV
+ *  所以"放歌"和"弹琴"不能同时。切一次要复位重来，几百毫秒。
+ * ========================================================================= */
+
+/* 进入 MP3 解码模式：复位芯片、不加载 MIDI 补丁 */
+void VS1053_Audio_Enter(VS1053_HandleTypeDef *hvs){
+	VS1053_Init(hvs);                          /* 硬件复位 + soft_reset，SCI_MODE=0x0890 */
+	VS1053_SetOutputVolume(hvs, 125);
+	VS1053_WaitForDREQ(hvs);
+}
+
+/* 退出 MP3，回到实时 MIDI：重新加载补丁 */
+void VS1053_Audio_Exit(VS1053_HandleTypeDef *hvs){
+	VS1053_MIDI_Init(hvs);
+}
+
+/* 往 SDI 口连续写一段码流。
+   和 MIDI 的区别：MIDI 每个字节前要垫一个 0x00，MP3 是纯数据直接灌。
+   每 32 字节等一次 DREQ，避免把芯片内部的流缓冲冲爆。 */
+void VS1053_SendData(VS1053_HandleTypeDef *hvs, const uint8_t *buf, uint16_t len){
+	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_RESET);
+	while (len){
+		uint16_t chunk = (len > 32) ? 32 : len;
+		VS1053_WaitForDREQ(hvs);
+		HAL_SPI_Transmit(hvs->hspi, (uint8_t *)buf, chunk, 100);
+		buf += chunk;
+		len -= chunk;
+	}
+	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_SET);
+}
+
 //测试midi功能是否正常工作
 //void VS1053_MIDI_Test(VS1053_HandleTypeDef *hvs){
 ////《蒲公英的约定》的旋律
