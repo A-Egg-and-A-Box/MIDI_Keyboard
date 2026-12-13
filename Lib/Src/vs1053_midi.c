@@ -72,12 +72,22 @@ void VS1053_MIDI_Raw(VS1053_HandleTypeDef *hvs, uint8_t cmd, uint8_t high, uint8
 }
 
 //开始输出音符, 参数velocity表示 MIDI 音符的触发力度,数值越大，通常声音越响、力度越强
+//内部维护"哪些音正在响"的位图：同一音重复 NoteOn 时先收掉旧音再放，
+//否则旧音还在响时第二次 NoteOn 可能被合成器忽略，表现为"按了没声"。
+static uint8_t noteMap[16][16];   /* [channel][note>>3] 位图，128 个音对应 16 字节 */
 void VS1053_MIDI_NoteOn(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity){
+	uint8_t b=(note>>3), m=(uint8_t)(1<<(note&7));
+	if (noteMap[channel][b] & m){
+		VS1053_MIDI_WriteData(hvs, (0x80 | channel), note, 0);   /* 旧音先收掉，强制重新触发 */
+	}
+	noteMap[channel][b] |= m;
 	VS1053_MIDI_WriteData(hvs, (0x90 | channel), note, velocity);
 }
 
 //结束输出音符
 void VS1053_MIDI_NoteOff(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity) {
+	uint8_t b=(note>>3), m=(uint8_t)(1<<(note&7));
+	noteMap[channel][b] &= ~m;
 	VS1053_MIDI_WriteData(hvs, (0x80 | channel), note, velocity);
 }
 

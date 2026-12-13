@@ -177,6 +177,11 @@ input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;bac
   box-shadow:0 6px 18px rgba(45,212,191,.28)}
 .btn.ghost{background:transparent}
 .btn.danger{color:#ffc2cc;border-color:rgba(251,113,133,.35);background:rgba(251,113,133,.08)}
+.btn.sm{padding:6px 12px;font-size:12px}
+.upbar{display:flex;align-items:center;gap:10px;margin:8px 0 0}
+.uptrack{flex:1;height:8px;border-radius:6px;background:rgba(255,255,255,.09);overflow:hidden}
+.upfill{height:100%;width:0;border-radius:6px;background:linear-gradient(135deg,var(--acc),#5eead4);transition:width .15s}
+.uptxt{font-size:12px;color:var(--dim);white-space:nowrap;min-width:120px}
 
 /* ---------- 列表 ---------- */
 .list{display:flex;flex-direction:column;gap:7px;margin-top:4px}
@@ -308,10 +313,11 @@ details li{margin:5px 0}
 
     <div class="grp">旋钮 2 页 · 音效</div>
     <div class="row"><label>延音</label><button class="sw" id="bDam">关闭</button><span class="val" id="vDam">关闭</span></div>
-    <div class="row"><label>表情</label><input type="range" id="sExp" min="0" max="127" value="120"><span class="val" id="vExp">120</span></div>
+    <div class="row"><label>力度</label><input type="range" id="sExp" min="0" max="127" value="100"><span class="val" id="vExp">100</span></div>
     <div class="row"><label>混响</label><input type="range" id="sRev" min="0" max="127" value="0"><span class="val" id="vRev">0</span></div>
     <div class="row"><label>合唱</label><input type="range" id="sCho" min="0" max="127" value="0"><span class="val" id="vCho">0</span></div>
     <div class="row"><label>调制</label><input type="range" id="sMod" min="0" max="127" value="0"><span class="val" id="vMod">0</span></div>
+    <div class="hint">力度 = 按键触键轻重（NoteOn 音量），越大越响。混响(CC91)、合唱(CC93)、调制(CC1)是 MIDI 标准效果控制器；VS1053 内置合成器未接外部效果器，这三项调节变化很弱，仅作兼容保留。</div>
   </div>
 
 </div>
@@ -347,6 +353,11 @@ details li{margin:5px 0}
       <button class="btn" id="bMp3Refresh">刷新</button>
       <input type="file" id="mp3In" accept=".mp3,audio/mpeg" multiple style="display:none">
     </div>
+    <div class="upbar" id="mp3UpBar" style="display:none">
+      <div class="uptrack"><div class="upfill" id="mp3UpFill"></div></div>
+      <span class="uptxt" id="mp3UpTxt"></span>
+      <button class="btn sm" id="bMp3Cancel">取消</button>
+    </div>
     <div class="list" id="mp3songs"></div>
   </div>
 
@@ -356,6 +367,11 @@ details li{margin:5px 0}
       <button class="btn primary" id="bUp">上传 .mid</button>
       <button class="btn" id="bRefresh">刷新</button>
       <input type="file" id="fileIn" accept=".mid,.midi" multiple style="display:none">
+    </div>
+    <div class="upbar" id="fsUpBar" style="display:none">
+      <div class="uptrack"><div class="upfill" id="fsUpFill"></div></div>
+      <span class="uptxt" id="fsUpTxt"></span>
+      <button class="btn sm" id="bFsCancel">取消</button>
     </div>
     <div class="hint" id="midNow">未在播放</div>
     <div class="list" id="songs" style="margin-top:11px"></div>
@@ -544,7 +560,7 @@ const INST_NAMES=[
 "121吉他滑弦噪声","122呼吸噪声","123海岸声","124鸟鸣","125电话铃声","126直升机声","127鼓掌声","128枪声"
 ];
 
-let pIns=0,pOct=5,pMaj=0,pVol=125,pDam=0,pExp=120,pRev=0,pCho=0,pMod=0;
+let pIns=0,pOct=5,pMaj=0,pVol=125,pDam=0,pExp=100,pRev=0,pCho=0,pMod=0;
 function noteOf(i){ return 12*pOct + pMaj + SCALE[i]; }
 function noteName(n){ return NOTE_NAMES[n%12] + (Math.floor(n/12)-1); }
 
@@ -725,7 +741,23 @@ function connect(){
 function send(bytes){ if(!wsReady){ log('er','还没连上，发送被丢弃'); return false; } ws.send(bytes); return true; }
 function sendHello(){ if(send(build(0x0B,[]))) log('tx','HELLO'); }
 function sendParam(id,v){ if(send(build(0x03,[id,v]))) log('tx','PARAM_SET #'+id+'='+v); }
-function sendKeyNote(idx,vel,on){ send(build(0x07,[idx,vel,on?1:0])); }
+function sendKeyNote(idx,vel,on){ send(build(0x07,[idx,pExp,on?1:0])); }
+
+/* 通用上传：XMLHttpRequest 才能拿 onprogress 进度，fetch 拿不到；
+   curXhr 供“取消”按钮 abort，后端收到 ABORTED 会自己删掉半截文件。 */
+let curXhr=null;
+function uploadOne(url,f,onProg,onDone){
+  const fd=new FormData(); fd.append('f',f,f.name);
+  const xhr=new XMLHttpRequest();
+  curXhr=xhr;
+  xhr.open('POST',url);
+  xhr.upload.onprogress=function(e){ if(e.lengthComputable) onProg(e.loaded,e.total); };
+  xhr.onload=function(){ curXhr=null; let t=''; try{t=xhr.responseText;}catch(_){} onDone(xhr.status===200,t); };
+  xhr.onerror=function(){ curXhr=null; onDone(false,''); };
+  xhr.onabort=function(){ curXhr=null; onDone(false,'__abort__'); };
+  xhr.send(fd);
+}
+function abortUpload(){ if(curXhr){ curXhr.abort(); curXhr=null; } }
 
 /* =========================================================================
  *  曲库 / 上传
@@ -892,13 +924,21 @@ function listenMp3(name){
 function upMp3(files){
   if(!files.length) return;
   let i=0;
+  const bar=document.getElementById('mp3UpBar'),
+        fill=document.getElementById('mp3UpFill'),
+        txt=document.getElementById('mp3UpTxt');
+  bar.style.display='flex';
   const next=function(){
-    if(i>=files.length){ loadMp3(); return; }
+    if(i>=files.length){ bar.style.display='none'; loadMp3(); return; }
     const f=files[i++];
-    document.getElementById('mp3Info').textContent='上传 '+i+'/'+files.length+'…';
-    const fd=new FormData(); fd.append('f',f,f.name);
-    fetch('/api/mp3up',{method:'POST',body:fd}).then(function(){ next(); })
-      .catch(function(e){ log('er','上传失败：'+e); next(); });
+    txt.textContent='上传 '+i+'/'+files.length+' · '+f.name;
+    fill.style.width='0%';
+    uploadOne('/api/mp3up',f,
+      function(loaded,total){ fill.style.width=(total?loaded/total*100:0)+'%'; },
+      function(ok,t){
+        if(t==='__abort__'){ bar.style.display='none'; return; }
+        log(ok?'rx':'er',(ok?'已存 ':'失败 ')+f.name); next();
+      });
   };
   next();
 }
@@ -1215,20 +1255,33 @@ document.getElementById('bMp3Ff').addEventListener('click',function(){ if(mp3Dur
 document.getElementById('bMp3Up').addEventListener('click',function(){ document.getElementById('mp3In').click(); });
 document.getElementById('bMp3Refresh').addEventListener('click',loadMp3);
 document.getElementById('mp3In').addEventListener('change',function(){ upMp3(this.files); this.value=''; });
+document.getElementById('bMp3Cancel').addEventListener('click',abortUpload);
+document.getElementById('bFsCancel').addEventListener('click',abortUpload);
 
 document.getElementById('bUp').addEventListener('click',function(){ document.getElementById('fileIn').click(); });
 document.getElementById('bRefresh').addEventListener('click',loadSongs);
 document.getElementById('fileIn').addEventListener('change',function(){
   const files=Array.from(this.files||[]); if(!files.length) return;
-  let i=0; const btn=document.getElementById('bUp');
+  let i=0;
+  const bar=document.getElementById('fsUpBar'),
+        fill=document.getElementById('fsUpFill'),
+        txt=document.getElementById('fsUpTxt'),
+        btn=document.getElementById('bUp');
+  bar.style.display='flex'; btn.disabled=true;
   (function next(){
-    if(i>=files.length){ btn.textContent='上传 .mid'; btn.disabled=false;
+    if(i>=files.length){ bar.style.display='none'; btn.disabled=false; btn.textContent='上传 .mid';
       document.getElementById('fileIn').value=''; loadSongs(); return; }
-    const f=files[i++]; btn.disabled=true; btn.textContent='传 '+i+'/'+files.length+'…';
-    const fd=new FormData(); fd.append('f',f,f.name);
-    fetch('/api/upload',{method:'POST',body:fd}).then(r=>r.json())
-      .then(function(j){ log(j.ok?'rx':'er',(j.ok?'已存 ':'失败 ')+(j.n||f.name)); next(); })
-      .catch(function(e){ log('er','上传失败：'+e); next(); });
+    const f=files[i++];
+    txt.textContent='上传 '+i+'/'+files.length+' · '+f.name;
+    fill.style.width='0%';
+    uploadOne('/api/upload',f,
+      function(loaded,total){ fill.style.width=(total?loaded/total*100:0)+'%'; },
+      function(ok,t){
+        if(t==='__abort__'){ bar.style.display='none'; btn.disabled=false; btn.textContent='上传 .mid'; return; }
+        let name=f.name,okf=ok;
+        try{ const j=JSON.parse(t); if(j){ okf=!!j.ok; name=j.n||name; } }catch(_){}
+        log(okf?'rx':'er',(okf?'已存 ':'失败 ')+name); next();
+      });
   })();
 });
 

@@ -249,10 +249,9 @@ static void link_apply_param(uint8_t id, uint8_t value)
 		VS1053_MIDI_SetChorus(&hvs1053, ch, value);
 		break;
 
-	case LINK_P_EXPRESSION:                  /* 表情 0~127 */
+	case LINK_P_EXPRESSION:                  /* 力度（原表情 CC11）：作 NoteOn 触键力度，不再发 CC11 */
 		if (value > 127) value = 127;
 		p->Expression = value;
-		VS1053_MIDI_SetExpression(&hvs1053, ch, value);
 		break;
 
 	case LINK_P_VOLUME:                      /* 总音量 0~127

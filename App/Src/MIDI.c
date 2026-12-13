@@ -23,7 +23,7 @@ MIDI_Parameters Channel0_MIDI_param = {
 		.Modulation = 0,
 		.Reverb = 0,
 		.Chorus = 0,
-		.Expression = 120,
+		.Expression = 100,
 		.Volume = 125,
 };
 
@@ -126,7 +126,6 @@ void onKnob2Forward(){
 		if (MIDI_Param->Expression > 127){
 			MIDI_Param->Expression = 0;
 		}
-		VS1053_MIDI_SetExpression(&hvs1053, MIDI_Param->Channel, MIDI_Param->Expression);
 	}
 	else if (Knob2_settingstate == Reverb_setting)
 	{
@@ -203,7 +202,6 @@ void onKnob2Backward(){
 		if (MIDI_Param->Expression < 0){
 			MIDI_Param->Expression = 127;
 		}
-		VS1053_MIDI_SetExpression(&hvs1053, MIDI_Param->Channel, MIDI_Param->Expression);
 	}
 	else if (Knob2_settingstate == Reverb_setting)
 	{
@@ -274,7 +272,6 @@ void MIDI_Set_all(MIDI_Parameters* midi_param){
 	  VS1053_MIDI_SetModulation(&hvs1053, midi_param->Channel, midi_param->Modulation);                   //设置调制轮
 	  VS1053_MIDI_SetReverb(&hvs1053, midi_param->Channel, midi_param->Reverb);                           //设置混响
 	  VS1053_MIDI_SetChorus(&hvs1053, midi_param->Channel, midi_param->Chorus);                           //设置合唱
-	  VS1053_MIDI_SetExpression(&hvs1053, midi_param->Channel, midi_param->Expression);                   //设置表情（音量）
 }
 
 //整机 App 层初始化(OLED/编码器/VS1053/回调绑定)
@@ -367,7 +364,7 @@ void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState k
 					note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);   //计算音符值
 					if (note >= 0)
 					{
-						VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, 100);
+						VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, param->Expression);   /* 触键力度跟随力度滑块 */
 						MIDI_LastNote = (uint8_t)note;                          //给 OLED 显示用
 					}
 					/* 上行给网页：游戏按"第几格"判定，不依赖音域是否合法，所以无条件发 */
