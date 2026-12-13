@@ -45,10 +45,18 @@ static uint32_t neStaTs = 0;
 /* ---------------- MP3 播放状态机 ---------------- */
 static File    neFile;
 static String  neName;
-static uint8_t nePlay = 0;             /* 0=空闲 1=等CTL应答 2=发数据 3=等块应答 4=等收尾应答 */
+static uint8_t nePlay = 0;             /* 0=空闲 1=等CTL应答 2=发数据 5=等收尾 4=等CTL关 */
+static uint8_t neInflight = 0;         /* 已经发出、还没等到 ACK 的块数 */
 static uint32_t neTotal = 0, neSent = 0, neLastAct = 0;
-static volatile uint8_t neAudioAck = 0;
+static volatile uint8_t neAudioAck = 0;   /* 收到几个块 ACK，用计数而不是标志 */
 static volatile uint8_t neCtlAck   = 0;
+
+/* 滑动窗口：不等上一块的 ACK 就把下一块推进去。
+   原来是"发一块 → 等 ACK → 再发一块"，一来一回把 STM32 喂 VS1053
+   的时间全串起来了，240 字节要 15~17ms，吞吐只有 14KB/s，
+   128kbps 的歌刚好卡在临界点，听感就是一顿一顿。
+   允许 3 块在途，STM32 那边有 2KB 接收缓冲能兜住。 */
+#define NE_WINDOW  3
 
 /* ---------------- 上行字节的镜像解析：只为了抓 ACK ---------------- */
 static uint8_t neAckSt = 0, neAckType = 0;
@@ -66,8 +74,11 @@ static void neFeedAck(uint8_t c)
     case 4: neAckSt = 5; break;              /* SEQ */
     case 5: neAckSt = (c >= 1) ? 6 : 0; break;   /* LEN，至少要 1 字节载荷 */
     case 6:                                  /* 载荷第 1 字节 */
-        if (neAckType == NE_T_AUDIO_ACK) neAudioAck = 1;
-        else                             neCtlAck   = 1;
+        if (neAckType == NE_T_AUDIO_ACK) {
+            if (neAudioAck < 200) neAudioAck++;
+        } else {
+            neCtlAck = 1;
+        }
         neAckSt = 0;
         break;
     default: neAckSt = 0; break;
@@ -118,6 +129,8 @@ static void neMp3Stop(void)
     }
     if (neFile) neFile.close();
     nePlay = 0;
+    neInflight = 0;
+    neAudioAck = 0;
     neSent = 0;
     neTotal = 0;
 }
@@ -137,63 +150,82 @@ static void neMp3Start(const String &name)
     uint8_t on = 1;
     plSendFrame(NE_T_AUDIO_CTL, &on, 1);
     neCtlAck = 0;
+    neAudioAck = 0;
+    neInflight = 0;
     nePlay = 1;
     neLastAct = millis();
 }
 
-static void neMp3Chunk(void)
+/* 1 = 发出一块，0 = 文件读完，-1 = 这圈发不出去（TX 环没地方） */
+static int neMp3Chunk(void)
 {
-    if (!neFile) { nePlay = 0; return; }
+    if (!neFile) return 0;
 
     /* 先看 TX 环有没有地方，没地方就先不读文件——
        读出来再丢会把码流咬掉一块，声音直接爆。反正下一圈还会进来。 */
-    if (Serial1.availableForWrite() < (int)NE_CHUNK + 8) {
-        if ((uint32_t)(millis() - neLastAct) > 5000) {
-            uint8_t off = 0;
-            plSendFrame(NE_T_AUDIO_CTL, &off, 1);
-            neFile.close();
-            nePlay = 0;
-        }
-        return;
-    }
+    if (Serial1.availableForWrite() < (int)NE_CHUNK + 8) return -1;
 
     static uint8_t buf[NE_CHUNK];       /* 240 字节，别每次压栈 */
     int n = neFile.read(buf, NE_CHUNK);
-
-    if (n <= 0) {                             /* 文件读完，收尾 */
-        uint8_t off = 0;
-        plSendFrame(NE_T_AUDIO_CTL, &off, 1);
-        neCtlAck = 0;
-        nePlay = 4;
-        neLastAct = millis();
-        return;
-    }
+    if (n <= 0) return 0;
 
     plSendFrame(NE_T_AUDIO, buf, (uint8_t)n);
     neSent += n;
-    neAudioAck = 0;
-    nePlay = 3;
+    neInflight++;
     neLastAct = millis();
+    return 1;
 }
 
 static void neMp3Loop(void)
 {
     if (nePlay == 0) return;
 
-    /* 5 秒没有任何进展就强行收场，避免卡死时琴永远弹不响 */
-    if ((uint32_t)(millis() - neLastAct) > 5000) {
+    /* 先把攒下的块 ACK 全部消费掉 */
+    while (neAudioAck > 0) {
+        neAudioAck--;
+        if (neInflight) neInflight--;
+        neLastAct = millis();
+    }
+
+    /* 6 秒没有任何进展就强行收场，避免卡死时琴永远弹不响 */
+    if ((uint32_t)(millis() - neLastAct) > 6000) {
         uint8_t off = 0;
         plSendFrame(NE_T_AUDIO_CTL, &off, 1);
         if (neFile) neFile.close();
         nePlay = 0;
+        neInflight = 0;
         return;
     }
 
-    if (nePlay == 1 && neCtlAck) { neCtlAck = 0; nePlay = 2; }
-    if (nePlay == 2)             { neMp3Chunk(); return; }
-    if (nePlay == 3 && neAudioAck) { neAudioAck = 0; nePlay = 2; return; }
+    if (nePlay == 1) {                       /* 等"进入解码模式"的应答 */
+        if (neCtlAck) { neCtlAck = 0; nePlay = 2; }
+        return;
+    }
 
-    if (nePlay == 4 && neCtlAck) {            /* 收尾确认，关闭文件 */
+    if (nePlay == 2) {
+        while (neInflight < NE_WINDOW) {
+            int r = neMp3Chunk();
+            if (r > 0) continue;
+            if (r == 0) {                    /* 文件读完，等剩下的 ACK 回来再关 */
+                nePlay = 5;
+            }
+            break;
+        }
+        if (nePlay != 2) return;
+    }
+
+    if (nePlay == 5) {                       /* 在途的块都确认了，才告诉 STM32 收尾 */
+        if (neInflight == 0 && neAudioAck == 0) {
+            uint8_t off = 0;
+            plSendFrame(NE_T_AUDIO_CTL, &off, 1);
+            neCtlAck = 0;
+            nePlay = 4;
+            neLastAct = millis();
+        }
+        return;
+    }
+
+    if (nePlay == 4 && neCtlAck) {
         neCtlAck = 0;
         if (neFile) neFile.close();
         nePlay = 0;

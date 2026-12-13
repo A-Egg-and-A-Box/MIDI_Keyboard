@@ -36,7 +36,11 @@ uint8_t VS1053_WaitForDREQ(VS1053_HandleTypeDef *hvs) {
 	uint32_t TimeOut = 100000U * (SystemCoreClock / 1000000);
 	uint32_t startTick = DWT->CYCCNT;
     while (HAL_GPIO_ReadPin(hvs->dreq_port, hvs->dreq_pin) == GPIO_PIN_RESET) {
-    	delay_us(500);
+    	/* 原来是 500us 一轮。VS1053 的 DREQ 通常几十微秒就翻上来，
+    	   500us 的轮询间隔等于每块 32 字节白等最多半毫秒，
+    	   一块 240 字节就是 7.5 次，光等待就 3.7ms —— MP3 卡顿的主因之一。
+    	   探测粒度收到 10us，超时判据仍然按 100ms 走。 */
+    	delay_us(10);
 
     	if ((DWT->CYCCNT - startTick) > TimeOut){
     		return 1;
