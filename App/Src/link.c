@@ -61,9 +61,8 @@ static uint32_t last_report_tick = 0;      /* 最近一次周期上报的时刻 
    锁在"开始放下一首"和"停止"时自动解开。 */
 static uint8_t  player_prog_lock = 0;
 
-/* 当前芯片总音量（0~127，写的是 SCI_VOL）。存一份是为了 PARAM_RPT 能报真值，
-   否则网页每次刷新都会被"固定 125"拽回去。 */
-static uint8_t  out_volume = 125;
+/* 当前芯片总音量（0~127，写的是 SCI_VOL）的真值在 MIDI_Param->Volume，
+   这里不再另存一份 —— 两份状态同步是最容易出 bug 的地方。 */
 
 /* MP3 播放通道状态。VS1053 的实时 MIDI 补丁和 MP3 解码互斥，
    所以放歌时必须先卸补丁（audio_mode = 1），此时弹琴不出声；
@@ -260,10 +259,12 @@ static void link_apply_param(uint8_t id, uint8_t value)
 	                                            走 SCI_VOL，不走 CC7。
 	                                            CC7 在实时 MIDI 补丁下几乎听不出变化（实测），
 	                                            SCI_VOL 是 DAC 后的衰减，全局立刻生效，
-	                                            连播放中的 1~15 通道一起变响。 */
+	                                            连播放中的 1~15 通道一起变响。
+	                                            真值只存在 MIDI_Param->Volume 里，
+	                                            MIDI_SetVolume 负责写芯片 + 回发 PARAM_RPT，
+	                                            所以网页、旋钮、OLED 三处永远是同一个数。 */
 		if (value > 127) value = 127;
-		out_volume = value;
-		VS1053_SetOutputVolume(&hvs1053, value);
+		MIDI_SetVolume(value);
 		break;
 
 	default:
@@ -635,7 +636,7 @@ void Link_SendParamReport(void)
 	buf[LINK_P_REVERB]     = (uint8_t)p->Reverb;
 	buf[LINK_P_CHORUS]     = (uint8_t)p->Chorus;
 	buf[LINK_P_EXPRESSION] = (uint8_t)p->Expression;
-	buf[LINK_P_VOLUME]     = out_volume;        /* 真实的总音量（SCI_VOL 那一档） */
+	buf[LINK_P_VOLUME]     = (uint8_t)p->Volume;   /* 真实的总音量（SCI_VOL 那一档） */
 
 	link_send(LINK_T_PARAM_RPT, buf, LINK_P_COUNT);
 }
@@ -691,9 +692,9 @@ uint8_t Link_IsOnline(void)
 
 /**
  * @brief 当前总音量（SCI_VOL 那一档，0~127）
- * @note  网页音量滑块改的就是这个值，OLED 读它显示，两边永远是同一个数
+ * @note  真值放在 MIDI_Param->Volume，这里只是给外部一个不用管空指针的口子
  */
 uint8_t Link_GetVolume(void)
 {
-	return out_volume;
+	return (MIDI_Param != 0) ? (uint8_t)MIDI_Param->Volume : 125;
 }

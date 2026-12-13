@@ -141,8 +141,8 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
     <div class="row" style="margin-top:11px"><label>音量</label>
       <input type="range" id="sVol" min="0" max="127" value="125">
       <span class="val" id="vVol">125</span></div>
-    <div class="tip">音量是芯片级总音量（SCI_VOL），<b>旋钮上没有这一档</b>，只能在这里改。
-      OLED 第 1 页第 4 行显示的就是同一个数。</div>
+    <div class="tip">音量是芯片级总音量（SCI_VOL）。<b>旋钮 1 转到第 4 档也能调</b>，
+      和这根滑块改的是同一个值。OLED 第 1 页第 4 行显示的就是它。</div>
   </div>
 
   <div class="card">
@@ -266,10 +266,11 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
       </ul>
       <b>4. 两个旋钮怎么用</b>
       <ul>
-        <li>旋钮上写的两页就是这里的两张卡：第 1 页管<b>乐器 / 八度 / 大调</b>，第 2 页管<b>延音 / 表情 / 混响 / 合唱 / 调制</b>。</li>
+        <li>旋钮上写的两页就是这里的两张卡：第 1 页管<b>乐器 / 八度 / 大调 / 音量</b>，第 2 页管<b>延音 / 表情 / 混响 / 合唱 / 调制</b>。</li>
         <li>板上：<b>按下</b>编码器切档位（光标会在行间跳），<b>转</b>编码器改数值。网页拖滑块是等价的，改完立刻回读真值。</li>
-        <li><b>音量不在旋钮里</b>（旋钮只有上面那几档），它是芯片级总音量，只有网页能改。
-          OLED 第 1 页第 4 行显示的就是同一个数，拖滑块屏上会立刻跟着变。</li>
+        <li><b>音量是旋钮 1 的第 4 档</b>：按编码器把光标切到「音量」那一行，转一格 ±6。
+          它走 SCI_VOL，是芯片级总音量，网页那根滑块和它改的是同一个值，
+          谁改完都会立刻回读，OLED 第 1 页第 4 行跟着变。</li>
         <li>OLED 第 1 页最后一行：放曲子时显示 <code>PLAY 45%</code>，弹琴时显示刚按下的音名（比如 <code>音:C4</code>）。
           网页那边对应的是顶部进度条和琴键亮灯 —— 同一份信息，两种显示。</li>
       </ul>

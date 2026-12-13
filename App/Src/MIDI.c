@@ -1,4 +1,5 @@
 #include "MIDI.h"
+#include "link.h"
 
 
 MIDI_Parameters* MIDI_Param;                          //MIDI通道参数句柄
@@ -23,6 +24,7 @@ MIDI_Parameters Channel0_MIDI_param = {
 		.Reverb = 0,
 		.Chorus = 0,
 		.Expression = 120,
+		.Volume = 125,
 };
 
 BtnState keyboard[3][5] = {
@@ -56,6 +58,23 @@ const char* MIDI_NoteName(uint8_t note){
 	return buf;
 }
 
+/* 总音量只有一个入口：旋钮转、网页拖，全都落到这里。
+   写三个地方 —— 参数结构体（真值）、SCI_VOL（芯片）、PARAM_RPT（告诉网页）。
+
+   为什么不用 MIDI 的 CC7：CC7 是"每个通道的音量"，在 VS1053 的实时 MIDI 补丁下
+   几乎听不出变化，而且管不了播放曲子的 1~15 通道。SCI_VOL 是 DAC 之后的全局衰减，
+   一改立刻响遍全机，包括正在放的那首歌。 */
+void MIDI_SetVolume(uint8_t vol){
+	if (vol > 127){
+		vol = 127;
+	}
+	if (MIDI_Param != 0){
+		MIDI_Param->Volume = vol;
+	}
+	VS1053_SetOutputVolume(&hvs1053, vol);
+	Link_SendParamReport();                 /* 网页滑块和 OLED 第 1 页第 4 行都吃这一包 */
+}
+
 
 //////////////////////////////////////////////////////////编码器处理函数部分////////////////////////////////////////////////////////////////////////////////
 //编码器E1顺时针旋转的处理函数
@@ -82,6 +101,14 @@ void onKnob1Forward(){
 		if (MIDI_Param->Major_Index > 11){
 			MIDI_Param->Major_Index = 0;
 		}
+	}
+	else if (Knob1_settingstate == Volume_setting)
+	{
+		int16_t v = MIDI_Param->Volume + 6;
+		if (v > 127){
+			v = 127;
+		}
+		MIDI_SetVolume((uint8_t)v);
 	}
 }
 
@@ -152,6 +179,14 @@ void onKnob1Backward(){
 			MIDI_Param->Major_Index = 11;
 		}
 	}
+	else if (Knob1_settingstate == Volume_setting)
+	{
+		int16_t v = MIDI_Param->Volume - 6;
+		if (v < 0){
+			v = 0;
+		}
+		MIDI_SetVolume((uint8_t)v);
+	}
 }
 
 //编码器E2逆时针旋转的处理函数
@@ -204,7 +239,7 @@ void onKnob1Pressed(void){
 		 return;
 	}
     Knob1_settingstate++;
-    if (Knob1_settingstate > 2)
+    if (Knob1_settingstate > 3)
     {
         Knob1_settingstate = 0;
     }
@@ -229,8 +264,8 @@ void MIDI_Set_all(MIDI_Parameters* midi_param){
 	  uint8_t ch;
 	  /* 总音量走 SCI_VOL：实测 CC7 在实时 MIDI 补丁下几乎听不出变化，
 	     能听见的是 CC11（表情），但它只能管一个通道，管不了播放用的 1~15 通道。
-	     这里先把芯片音量铺到 125，再把 16 个通道的 CC7 都设满，双保险。 */
-	  VS1053_SetOutputVolume(&hvs1053, 125);
+	     这里先把芯片音量铺到参数里的值（默认 125），再把 16 个通道的 CC7 都设满，双保险。 */
+	  VS1053_SetOutputVolume(&hvs1053, (uint8_t)midi_param->Volume);
 	  for (ch = 0; ch < 16; ch++){
 		  VS1053_MIDI_SetVolume(&hvs1053, ch, 127);
 	  }

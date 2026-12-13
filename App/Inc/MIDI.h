@@ -34,13 +34,18 @@ typedef struct{
 	signed short Chorus;
 	//通道的表情(音量)为多少
 	signed short Expression;
+	/* 芯片总音量 0~127，写进 VS1053 的 SCI_VOL（0dB 到 -30dB 的衰减）。
+	   和网页那根「音量」滑块是同一个值：网页改它，旋钮也改它，
+	   谁改完都上报一条 PARAM_RPT，两边和 OLED 都跟着变。 */
+	signed short Volume;
 }MIDI_Parameters;
 
 /* 两个旋钮的"当前设置档位"状态:由 MIDI.c 的旋钮回调写入,UI 层(MODE.c)只读 */
 typedef enum{
 	Instrument_setting = 0,
 	Octave_setting,
-	Major_setting
+	Major_setting,
+	Volume_setting          /* 第 4 档：总音量。旋钮能调，网页也能调，双方同步 */
 }Knob1_SettingState;
 
 typedef enum{
@@ -69,6 +74,10 @@ extern uint8_t active_page;                    //当前显示哪个旋钮的参�
 
 /* 音名：note → "C4"/"C#4"。OLED 第 1 页最后一行和网页琴键用的是同一套算法。 */
 const char* MIDI_NoteName(uint8_t note);
+
+/* 改总音量：写 SCI_VOL、同步网页滑块、更新 OLED 那一行。
+   旋钮和网页都走这一个入口，保证只有一份真值。 */
+void MIDI_SetVolume(uint8_t vol);
 
 void onKnob1Pressed();
 void onKnob2Pressed();

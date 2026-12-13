@@ -92,33 +92,39 @@ static const char *Octave_Name[] = {
 		"C-1", "C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7"
 };
 
-/* 当前在调哪一行，就在那一行下面画一条闪烁的横线 */
+/* 当前在调哪一行，就在那一行文字底下画一条闪烁的横线。
+   两页的档位数不一样（第1页4档、第2页5档），所以各用一张表。 */
 static void showCursor(void)
 {
 	static uint32_t startTime = 0;
 	uint32_t difftime = HAL_GetTick() - startTime;
 	uint8_t settingstate = 0;
+	uint8_t y = 0xFF;
+
+	/* 第 1 页：乐器(0)/八度(12)/大调(24)/音量(36)，底线在下一行位置。
+	   第 4 档音量下面紧跟着状态行，光标让到 47，别压在字上。 */
+	static const uint8_t cur_y1[4] = {12, 24, 36, 47};
+	/* 第 2 页：延音/表情/混响/合唱/调制，五行依次往下，最后一行到底线 60。 */
+	static const uint8_t cur_y2[5] = {12, 24, 36, 48, 60};
 
 	if (active_page == 1)
 	{
 		settingstate = (uint8_t)Knob1_settingstate;
+		if (settingstate < 4) y = cur_y1[settingstate];
 	}
 	else if (active_page == 2)
 	{
 		settingstate = (uint8_t)Knob2_settingstate;
+		if (settingstate < 5) y = cur_y2[settingstate];
 	}
 
 	if (difftime > 2 * CURSOR_FLASH_INTERVAL)
 	{
 		startTime = HAL_GetTick();
 	}
-	else if (difftime > CURSOR_FLASH_INTERVAL)
+	else if (difftime > CURSOR_FLASH_INTERVAL && y != 0xFF)
 	{
-		if (settingstate == 0)      OLED_DrawLine(0, 12, 110, 12, OLED_COLOR_NORMAL);
-		else if (settingstate == 1) OLED_DrawLine(0, 24, 110, 24, OLED_COLOR_NORMAL);
-		else if (settingstate == 2) OLED_DrawLine(0, 36, 110, 36, OLED_COLOR_NORMAL);
-		else if (settingstate == 3) OLED_DrawLine(0, 48, 110, 48, OLED_COLOR_NORMAL);
-		else if (settingstate == 4) OLED_DrawLine(0, 60, 110, 60, OLED_COLOR_NORMAL);
+		OLED_DrawLine(0, y, 110, y, OLED_COLOR_NORMAL);
 	}
 }
 
@@ -146,9 +152,9 @@ static void OLED_StatusLine(uint8_t y)
 	}
 }
 
-/* 编码器 1 的三行（乐器 / 八度 / 大调）+ 音量 + 状态行
-   音量不在旋钮的档位里（Knob1 只有三档），只能由网页改，
-   所以放在第 4 行当只读显示：网页滑块一动，这行数字立刻跟着变。 */
+/* 编码器 1 的四行（乐器 / 八度 / 大调 / 音量）+ 状态行
+   音量是第 4 档，旋钮能转、网页也能拖，两边都落到 MIDI_SetVolume，
+   所以这一行显示的和网页滑块是同一个数。 */
 static void OLED_Page1(void)
 {
 	char str[50];
@@ -162,7 +168,7 @@ static void OLED_Page1(void)
 	sprintf(str, "大调:%s大调", Major_Name_Collection[(uint8_t)MIDI_Param->Major_Index]);
 	OLED_PrintString(0, 24, str, &font12x12, OLED_COLOR_NORMAL);
 
-	sprintf(str, "音量:%d", Link_GetVolume());
+	sprintf(str, "音量:%d", MIDI_Param->Volume);
 	OLED_PrintString(0, 36, str, &font12x12, OLED_COLOR_NORMAL);
 
 	OLED_StatusLine(48);
