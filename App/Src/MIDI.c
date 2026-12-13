@@ -34,6 +34,28 @@ BtnState keyboard[3][5] = {
 Knob1_SettingState  Knob1_settingstate = Instrument_setting;                //初始化编码器1设置状态为乐器设置.
 Knob2_SettingState  Knob2_settingstate = DamperPedal_setting;                //初始化编码器2设置状态为延音踏板设置.
 
+/* 最近按下的音高，0xFF = 没键按住。OLED 靠它显示"现在弹的是什么音"，
+   让屏上的反馈和网页琴键的亮灯对得上。 */
+volatile uint8_t MIDI_LastNote = 0xFF;
+
+/* note(0~127) → 音名，如 60 → "C4"。MIDI 约定 60 是中央 C = C4，
+   所以八度号取 note/12 - 1。 */
+static const char *Note_Name[12] = {
+	"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+};
+
+const char* MIDI_NoteName(uint8_t note){
+	static char buf[8];
+	uint8_t oct;
+	if (note > 127){
+		return "";
+	}
+	oct = (uint8_t)(note / 12);
+	oct = (oct == 0) ? 0 : (uint8_t)(oct - 1);          /* 避免 uint8 在 0 时下溢 */
+	sprintf(buf, "%s%d", Note_Name[note % 12], oct);
+	return buf;
+}
+
 
 //////////////////////////////////////////////////////////编码器处理函数部分////////////////////////////////////////////////////////////////////////////////
 //编码器E1顺时针旋转的处理函数
@@ -295,6 +317,7 @@ void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState k
 				if (note >= 0)
 				{
 					VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, 100);
+					MIDI_LastNote = (uint8_t)note;                          //给 OLED 显示用
 				}
 			}
 			else if (keyboard[i][j] == Unpressed && lastkeyboard[i][j] == Pressed)
@@ -303,6 +326,10 @@ void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState k
 				if (note >= 0)
 				{
 					VS1053_MIDI_NoteOff(hvs, 0, (uint8_t)note, 0);
+					if (MIDI_LastNote == (uint8_t)note)                  //松开的就是最后按的，清掉
+					{
+						MIDI_LastNote = 0xFF;
+					}
 				}
 			}
 			lastkeyboard[i][j] = keyboard[i][j];

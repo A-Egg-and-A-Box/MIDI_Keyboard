@@ -128,7 +128,7 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
   </div>
 
   <div class="card">
-    <h2>旋钮 1 页 · 音色与音域<em>对应 OLED 第 1 页</em></h2>
+    <h2>旋钮 1 页 · 音色 · 音域 · 音量<em>对应 OLED 第 1 页</em></h2>
     <div class="row"><label>乐器</label>
       <input type="range" id="sIns" min="0" max="127" value="0">
       <span class="val" id="vIns">1 大钢琴</span></div>
@@ -138,6 +138,11 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
     <div class="row"><label>大调</label>
       <input type="range" id="sMaj" min="0" max="11" value="0">
       <span class="val" id="vMaj">C 大调</span></div>
+    <div class="row" style="margin-top:11px"><label>音量</label>
+      <input type="range" id="sVol" min="0" max="127" value="125">
+      <span class="val" id="vVol">125</span></div>
+    <div class="tip">音量是芯片级总音量（SCI_VOL），<b>旋钮上没有这一档</b>，只能在这里改。
+      OLED 第 1 页第 4 行显示的就是同一个数。</div>
   </div>
 
   <div class="card">
@@ -157,9 +162,6 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
     <div class="row"><label>调制</label>
       <input type="range" id="sMod" min="0" max="127" value="0">
       <span class="val" id="vMod">0</span></div>
-    <div class="row" style="margin-top:11px"><label>音量</label>
-      <input type="range" id="sVol" min="0" max="127" value="125">
-      <span class="val" id="vVol">125</span></div>
   </div>
 
   <div class="card">
@@ -266,9 +268,18 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
       <ul>
         <li>旋钮上写的两页就是这里的两张卡：第 1 页管<b>乐器 / 八度 / 大调</b>，第 2 页管<b>延音 / 表情 / 混响 / 合唱 / 调制</b>。</li>
         <li>板上：<b>按下</b>编码器切档位（光标会在行间跳），<b>转</b>编码器改数值。网页拖滑块是等价的，改完立刻回读真值。</li>
-        <li>音量不在旋钮里，是固定下发 125，网页这根滑块可以直接改。</li>
+        <li><b>音量不在旋钮里</b>（旋钮只有上面那几档），它是芯片级总音量，只有网页能改。
+          OLED 第 1 页第 4 行显示的就是同一个数，拖滑块屏上会立刻跟着变。</li>
+        <li>OLED 第 1 页最后一行：放曲子时显示 <code>PLAY 45%</code>，弹琴时显示刚按下的音名（比如 <code>音:C4</code>）。
+          网页那边对应的是顶部进度条和琴键亮灯 —— 同一份信息，两种显示。</li>
       </ul>
-      <b>5. 放曲子（曲库）</b>
+      <b>5. 屏上和网页怎么一一对应</b>
+      <ul>
+        <li>OLED 第 1 页 = 上面「旋钮 1 页」那张卡：乐器、八度、大调、音量，外加一行状态。</li>
+        <li>OLED 第 2 页 = 上面「旋钮 2 页」那张卡：延音、表情、混响、合唱、调制，五行一一对位。</li>
+        <li>OLED 上那条闪的横线 = 网页标题里说的「OLED 光标在 第X页 XX」，指的是同一个档位。</li>
+      </ul>
+      <b>6. 放曲子（曲库）</b>
       <ul>
         <li>点「上传 .mid」选文件，手机里的 MIDI 会直接存进 ESP32 的 9MB Flash，<b>断电不丢</b>。可以一次选多首。</li>
         <li>点列表里的曲名就开始放。放在 ESP32 上跑，<b>手机锁屏、退出网页都不影响</b>，只要板子还通着电。</li>
@@ -276,7 +287,7 @@ h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
         <li>.mid 里的乐器切换（Program Change）会一起还原，所以一首曲子能同时有小提琴和鼓。</li>
         <li>放不了通常是文件不是标准 MIDI（比如 .midi 但内容是别的格式），日志里会写「解析失败」。</li>
       </ul>
-      <b>6. 卡住了怎么办</b>
+      <b>7. 卡住了怎么办</b>
       <ul>
         <li>网页一直显示「待机」：STM32 还没上报界面，按一下「握手 HELLO」；还不行就查接线和共地。</li>
         <li>曲库上方写「文件系统未挂载」：烧录时分区方案没选 <code>3MB APP / 9MB FATFS</code>，重选再烧一次。</li>

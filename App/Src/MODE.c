@@ -61,10 +61,10 @@ void Mode_Play_Loop(void)
 
 #define CURSOR_FLASH_INTERVAL 500           /* 亮 500ms / 灭 500ms */
 
-/* 12 种自然大调名称 */
+/* 12 种自然大调。和网页的 MAJOR_NAMES 用的是同一份短名，
+   屏上拼成 "大调:C大调"，网页上是 "C 大调"，两边指的是同一个东西。 */
 static const char *Major_Name_Collection[12] = {
-	"C_Major", "Db_Major", "D_Major", "Eb_Major", "E_Major", "F_Major",
-	"Gb_Major", "G_Major", "Ab_Major", "A_Major", "Bb_Major", "B_Major"
+	"C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"
 };
 
 /* 128 种 GM1 乐器名称 */
@@ -122,24 +122,33 @@ static void showCursor(void)
 	}
 }
 
-/* 播放状态行：有曲子在放的时候才占这一行，平时留空给闪烁光标 */
-static void OLED_PlayerLine(uint8_t y)
+/* 第 1 页最后一行，留给"正在发生的事"：
+   放曲子时是进度，弹琴时是刚按下的音名。
+   网页那边对应的是屏幕卡的进度条和琴键的亮灯 —— 同一份信息，两种显示。 */
+static void OLED_StatusLine(uint8_t y)
 {
 	char str[24];
 
 	if (player_state == 1)
 	{
-		sprintf(str, "PLAY MU %02d%%", player_progress);
+		sprintf(str, "PLAY  %02d%%", player_progress);
 		OLED_PrintASCIIString(0, y, str, &afont12x6, OLED_COLOR_NORMAL);
 	}
 	else if (player_state == 2)
 	{
-		sprintf(str, "PAUSE    %02d%%", player_progress);
+		sprintf(str, "PAUSE %02d%%", player_progress);
 		OLED_PrintASCIIString(0, y, str, &afont12x6, OLED_COLOR_NORMAL);
+	}
+	else if (MIDI_LastNote != 0xFF)
+	{
+		sprintf(str, "音:%s", MIDI_NoteName(MIDI_LastNote));
+		OLED_PrintString(0, y, str, &font12x12, OLED_COLOR_NORMAL);
 	}
 }
 
-/* 编码器 1 的三行：乐器 / 八度 / 大调 */
+/* 编码器 1 的三行（乐器 / 八度 / 大调）+ 音量 + 状态行
+   音量不在旋钮的档位里（Knob1 只有三档），只能由网页改，
+   所以放在第 4 行当只读显示：网页滑块一动，这行数字立刻跟着变。 */
 static void OLED_Page1(void)
 {
 	char str[50];
@@ -150,10 +159,13 @@ static void OLED_Page1(void)
 	sprintf(str, "八度:%d(%s)", MIDI_Param->Octave_Index, Octave_Name[MIDI_Param->Octave_Index]);
 	OLED_PrintString(0, 12, str, &font12x12, OLED_COLOR_NORMAL);
 
-	OLED_PrintString(0, 24, "大调:", &font12x12, OLED_COLOR_NORMAL);
-	OLED_PrintString(36, 24, Major_Name_Collection[(uint8_t)MIDI_Param->Major_Index], &font12x12, OLED_COLOR_NORMAL);
+	sprintf(str, "大调:%s大调", Major_Name_Collection[(uint8_t)MIDI_Param->Major_Index]);
+	OLED_PrintString(0, 24, str, &font12x12, OLED_COLOR_NORMAL);
 
-	OLED_PlayerLine(36);
+	sprintf(str, "音量:%d", Link_GetVolume());
+	OLED_PrintString(0, 36, str, &font12x12, OLED_COLOR_NORMAL);
+
+	OLED_StatusLine(48);
 }
 
 /* 编码器 2 的五行：延音 / 表情 / 混响 / 合唱 / 调制 */

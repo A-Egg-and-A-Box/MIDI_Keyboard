@@ -60,7 +60,15 @@ extern MIDI_Parameters* MIDI_Param;
 extern MIDI_Parameters Channel0_MIDI_param;
 extern const char Major_scale[15];
 
+/* 最近一次按下的音高（0~127），0xFF = 现在没有键按住。
+   硬件扫键和网页的 KEY_NOTE 都往这里写，OLED 拿它显示音名，
+   这样"板上按"和"网页按"在屏上是同一个反馈。 */
+extern volatile uint8_t MIDI_LastNote;
+
 extern uint8_t active_page;                    //当前显示哪个旋钮的参数页(旋钮回调写,UI 只读)
+
+/* 音名：note → "C4"/"C#4"。OLED 第 1 页最后一行和网页琴键用的是同一套算法。 */
+const char* MIDI_NoteName(uint8_t note);
 
 void onKnob1Pressed();
 void onKnob2Pressed();

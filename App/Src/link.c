@@ -315,10 +315,15 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 				if (pay[2])
 				{
 					VS1053_MIDI_NoteOn(&hvs1053, 0, (uint8_t)n, pay[1]);
+					MIDI_LastNote = (uint8_t)n;            /* 网页按也要让 OLED 亮音名 */
 				}
 				else
 				{
 					VS1053_MIDI_NoteOff(&hvs1053, 0, (uint8_t)n, 0);
+					if (MIDI_LastNote == (uint8_t)n)
+					{
+						MIDI_LastNote = 0xFF;
+					}
 				}
 			}
 		}
@@ -682,4 +687,13 @@ uint8_t Link_IsOnline(void)
 		return 0;
 	}
 	return ((uint32_t)(HAL_GetTick() - last_rx_tick) < 3000) ? 1 : 0;
+}
+
+/**
+ * @brief 当前总音量（SCI_VOL 那一档，0~127）
+ * @note  网页音量滑块改的就是这个值，OLED 读它显示，两边永远是同一个数
+ */
+uint8_t Link_GetVolume(void)
+{
+	return out_volume;
 }

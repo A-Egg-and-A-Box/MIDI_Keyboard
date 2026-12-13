@@ -121,4 +121,8 @@ uint8_t UI_GetScreen(void);
 /* 物理链路是否活着（最近 3 秒内收到过任意合法帧） */
 uint8_t Link_IsOnline(void);
 
+/* 当前总音量（0~127），就是 SCI_VOL 那一档。
+   网页的音量滑块改的就是它，OLED 拿它显示同一行数字。 */
+uint8_t Link_GetVolume(void);
+
 #endif /* INC_LINK_H_ */
