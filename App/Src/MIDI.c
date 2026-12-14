@@ -127,30 +127,6 @@ void onKnob2Forward(){
 			MIDI_Param->Expression = 0;
 		}
 	}
-	else if (Knob2_settingstate == Reverb_setting)
-	{
-		MIDI_Param->Reverb += 6;
-		if (MIDI_Param->Reverb > 127){
-			MIDI_Param->Reverb = 0;
-		}
-		VS1053_MIDI_SetReverb(&hvs1053, MIDI_Param->Channel, MIDI_Param->Reverb);
-	}
-	else if (Knob2_settingstate == Chorus_setting)
-	{
-		MIDI_Param->Chorus += 6;
-		if (MIDI_Param->Chorus > 127){
-			MIDI_Param->Chorus = 0;
-		}
-		VS1053_MIDI_SetChorus(&hvs1053, MIDI_Param->Channel, MIDI_Param->Chorus);
-	}
-	else if (Knob2_settingstate == Modulation_setting)
-	{
-		MIDI_Param->Modulation += 6;
-		if (MIDI_Param->Modulation > 127){
-			MIDI_Param->Modulation = 0;
-		}
-		VS1053_MIDI_SetModulation(&hvs1053, MIDI_Param->Channel, MIDI_Param->Modulation);
-	}
 }
 
 //编码器E1逆时针旋转的处理函数
@@ -203,30 +179,6 @@ void onKnob2Backward(){
 			MIDI_Param->Expression = 127;
 		}
 	}
-	else if (Knob2_settingstate == Reverb_setting)
-	{
-		MIDI_Param->Reverb -= 6;
-		if (MIDI_Param->Reverb < 0){
-			MIDI_Param->Reverb = 127;
-		}
-		VS1053_MIDI_SetReverb(&hvs1053, MIDI_Param->Channel, MIDI_Param->Reverb);
-	}
-	else if (Knob2_settingstate == Chorus_setting)
-	{
-		MIDI_Param->Chorus -= 6;
-		if (MIDI_Param->Chorus < 0){
-			MIDI_Param->Chorus = 127;
-		}
-		VS1053_MIDI_SetChorus(&hvs1053, MIDI_Param->Channel, MIDI_Param->Chorus);
-	}
-	else if (Knob2_settingstate == Modulation_setting)
-	{
-		MIDI_Param->Modulation -= 6;
-		if (MIDI_Param->Modulation < 0){
-			MIDI_Param->Modulation = 127;
-		}
-		VS1053_MIDI_SetModulation(&hvs1053, MIDI_Param->Channel, MIDI_Param->Modulation);
-	}
 }
 
 //编码器1按钮被按下时调用的函数
@@ -250,7 +202,7 @@ void onKnob2Pressed(void){
 		 return;
 	}
     Knob2_settingstate++;
-    if (Knob2_settingstate > 4) {
+    if (Knob2_settingstate > 1) {
     	Knob2_settingstate = 0;
     }
 }
@@ -269,9 +221,7 @@ void MIDI_Set_all(MIDI_Parameters* midi_param){
 	  }
 	  VS1053_MIDI_SetInstrument(&hvs1053, midi_param->Channel, midi_param->Instrument_Index);             //初始化乐器
 	  VS1053_MIDI_SetDamperPedal(&hvs1053, midi_param->Channel, midi_param->DamperPedal_state);           //开启延音踏板
-	  VS1053_MIDI_SetModulation(&hvs1053, midi_param->Channel, midi_param->Modulation);                   //设置调制轮
-	  VS1053_MIDI_SetReverb(&hvs1053, midi_param->Channel, midi_param->Reverb);                           //设置混响
-	  VS1053_MIDI_SetChorus(&hvs1053, midi_param->Channel, midi_param->Chorus);                           //设置合唱
+	  /* 混响/合唱/调制 VS1053 内置合成器不实现，已不再下发 */
 }
 
 //整机 App 层初始化(OLED/编码器/VS1053/回调绑定)

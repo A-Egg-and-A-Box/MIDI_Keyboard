@@ -75,20 +75,74 @@ void VS1053_MIDI_Raw(VS1053_HandleTypeDef *hvs, uint8_t cmd, uint8_t high, uint8
 //内部维护"哪些音正在响"的位图：同一音重复 NoteOn 时先收掉旧音再放，
 //否则旧音还在响时第二次 NoteOn 可能被合成器忽略，表现为"按了没声"。
 static uint8_t noteMap[16][16];   /* [channel][note>>3] 位图，128 个音对应 16 字节 */
+
+/* --- 触键最短发声时长保护 ------------------------------------------------
+   网页/游戏里一次点按可能只有几十毫秒：keydown 发 NoteOn，keyup 立刻发 NoteOff，
+   两个帧在同一个 Link_Poll 里被处理，合成器几乎同时收到 On/Off，声音只有一两个
+   毫秒，人耳听不出来——表现就是"按了没声/大部分没声"。
+   这里给通道 0（实时弹奏）加一个地板：NoteOff 来得太早就先记下，等够
+   NOTE_MIN_MS 再真正下发。播放曲子走 1~15 通道，完全不受影响。 */
+#define NOTE_MIN_MS   120
+#define LIVE_CH       0
+
+static uint32_t liveTick[128];    /* 通道 0 每个音的 NoteOn 时刻 */
+static uint8_t  liveOn[16];       /* 通道 0 正在响的音 */
+static uint8_t  livePend[16];     /* 通道 0 待补发 NoteOff 的音 */
+
 void VS1053_MIDI_NoteOn(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity){
 	uint8_t b=(note>>3), m=(uint8_t)(1<<(note&7));
 	if (noteMap[channel][b] & m){
 		VS1053_MIDI_WriteData(hvs, (0x80 | channel), note, 0);   /* 旧音先收掉，强制重新触发 */
 	}
 	noteMap[channel][b] |= m;
+	if (channel == LIVE_CH){
+		liveTick[note] = HAL_GetTick();
+		liveOn[b]   |= m;
+		livePend[b] &= (uint8_t)~m;                              /* 重新按下，取消待收 */
+	}
 	VS1053_MIDI_WriteData(hvs, (0x90 | channel), note, velocity);
 }
 
 //结束输出音符
 void VS1053_MIDI_NoteOff(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity) {
 	uint8_t b=(note>>3), m=(uint8_t)(1<<(note&7));
+
+	if (channel == LIVE_CH && (liveOn[b] & m) &&
+	    (uint32_t)(HAL_GetTick() - liveTick[note]) < NOTE_MIN_MS){
+		livePend[b] |= m;                                        /* 太短，先记下，Tick 里补发 */
+		return;
+	}
 	noteMap[channel][b] &= ~m;
+	if (channel == LIVE_CH){
+		liveOn[b]   &= (uint8_t)~m;
+		livePend[b] &= (uint8_t)~m;
+	}
 	VS1053_MIDI_WriteData(hvs, (0x80 | channel), note, velocity);
+}
+
+/* 主循环每圈调一次：把到期的"待补发 NoteOff"发出去 */
+void VS1053_MIDI_Tick(VS1053_HandleTypeDef *hvs)
+{
+	uint8_t b, m;
+	uint32_t now = HAL_GetTick();
+
+	for (b = 0; b < 16; b++)
+	{
+		if (!livePend[b]) continue;
+		for (m = 0; m < 8; m++)
+		{
+			uint8_t bit = (uint8_t)(1 << m);
+			uint8_t note;
+			if (!(livePend[b] & bit)) continue;
+			note = (uint8_t)((b << 3) | m);
+			if ((uint32_t)(now - liveTick[note]) < NOTE_MIN_MS) continue;
+
+			livePend[b] &= (uint8_t)~bit;
+			liveOn[b]   &= (uint8_t)~bit;
+			noteMap[LIVE_CH][b] &= (uint8_t)~bit;
+			VS1053_MIDI_WriteData(hvs, (0x80 | LIVE_CH), note, 0);
+		}
+	}
 }
 
 //更改乐器

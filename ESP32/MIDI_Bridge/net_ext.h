@@ -564,6 +564,7 @@ static void neApiMp3File(void)
 }
 
 static File neUpFile;
+static uint32_t neUpT0 = 0;      /* 上传起始时刻，结束时算实测速率 */
 
 static void neUpHandle(void)
 {
@@ -571,6 +572,7 @@ static void neUpHandle(void)
 
     if (up.status == UPLOAD_FILE_START) {
         neMp3Stop();                        /* 上传时别放，串口会堵 */
+        neUpT0 = millis();
         if (!FFat.exists(NE_MP3_DIR)) FFat.mkdir(NE_MP3_DIR);
         String p = String(NE_MP3_DIR) + "/" + up.filename;
         neUpFile = FFat.open(p.c_str(), FILE_WRITE);
@@ -578,6 +580,12 @@ static void neUpHandle(void)
         if (neUpFile) neUpFile.write(up.buf, up.currentSize);
     } else if (up.status == UPLOAD_FILE_END) {
         if (neUpFile) neUpFile.close();
+        uint32_t ms = millis() - neUpT0;
+        if (ms == 0) ms = 1;
+        /* 实测速率：判断上传慢到底卡在 FAT 写入还是 WiFi */
+        Serial.printf("[UP] mp3 %u B / %u ms = %u KB/s\n",
+                      (unsigned)up.totalSize, (unsigned)ms,
+                      (unsigned)((up.totalSize / 1024u) * 1000u / ms));
     } else if (up.status == UPLOAD_FILE_ABORTED) {
         /* 手机取消/断线时只会走这里，不会走 END。
            漏掉这一支的话文件句柄一直挂着，后面再开文件就可能失败。 */

@@ -150,7 +150,7 @@ static void led(uint8_t r, uint8_t g, uint8_t b)
    512 的缓冲一两下就被冲满，帧被拦腰截断，网页上看到的 STATE 就会断档。
    收到 2KB 才 flush 一次，代价是 WS 消息可以大一点，但抗抖动强得多。 */
 #define UP_BUF_SIZE   2048
-#define UP_HOLD_MS    3
+#define UP_HOLD_MS    1
 
 static uint8_t  upBuf[UP_BUF_SIZE];
 static size_t   upLen      = 0;
@@ -324,6 +324,9 @@ void setup(void)
        连不上就只开热点。结果是两个地址永远只有一个能用，
        而大家以为"两个都能进"。 */
     WiFi.mode(WIFI_AP_STA);
+    /* 关掉 WiFi 省电（modem sleep）：默认省电会让 STA 侧收发按 beacon 周期醒来，
+       实测按键往返会周期性抖 20~100ms。AP+STA 同时开时这项尤其明显。 */
+    WiFi.setSleep(false);
 
     bool apOK = WiFi.softAP(AP_SSID, AP_PASS);
     Serial.printf("[WiFi] 热点 %s : %s\n", apOK ? "已开启" : "开启失败", AP_SSID);

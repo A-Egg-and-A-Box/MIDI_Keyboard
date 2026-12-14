@@ -50,10 +50,7 @@ typedef enum{
 
 typedef enum{
 	DamperPedal_setting = 0,
-	Expression_setting,
-	Reverb_setting,
-	Chorus_setting,
-	Modulation_setting,
+	Expression_setting        /* 第 2 档：弹奏力度（原表情）。混响/合唱/调制 VS1053 合成器不实现，已删 */
 }Knob2_SettingState;
 
 extern Knob1_SettingState Knob1_settingstate;  //旋钮1当前设置档位

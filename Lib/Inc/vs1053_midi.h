@@ -7,6 +7,7 @@ void VS1053_MIDI_Init(VS1053_HandleTypeDef *hvs);
 void VS1053_MIDI_Raw(VS1053_HandleTypeDef *hvs, uint8_t cmd, uint8_t high, uint8_t low);
 void VS1053_MIDI_NoteOn(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity);
 void VS1053_MIDI_NoteOff(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity);
+void VS1053_MIDI_Tick(VS1053_HandleTypeDef *hvs);   /* 补发"最短时长"挡下的 NoteOff，主循环每圈调 */
 void VS1053_MIDI_ControlChange (VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t Controller_number, uint8_t Controller_value);
 
 void VS1053_MIDI_SetVolume(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t volume);

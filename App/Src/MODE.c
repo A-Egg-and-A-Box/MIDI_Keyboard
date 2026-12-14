@@ -104,8 +104,8 @@ static void showCursor(void)
 	/* 第 1 页：乐器(0)/八度(12)/大调(24)/音量(36)，底线在下一行位置。
 	   第 4 档音量下面紧跟着状态行，光标让到 47，别压在字上。 */
 	static const uint8_t cur_y1[4] = {12, 24, 36, 47};
-	/* 第 2 页：延音/表情/混响/合唱/调制，五行依次往下，最后一行到底线 60。 */
-	static const uint8_t cur_y2[5] = {12, 24, 36, 48, 60};
+	/* 第 2 页：延音 / 力度，两行。混响/合唱/调制 VS1053 合成器不实现，已删。 */
+	static const uint8_t cur_y2[2] = {12, 24};
 
 	if (active_page == 1)
 	{
@@ -115,7 +115,7 @@ static void showCursor(void)
 	else if (active_page == 2)
 	{
 		settingstate = (uint8_t)Knob2_settingstate;
-		if (settingstate < 5) y = cur_y2[settingstate];
+		if (settingstate < 2) y = cur_y2[settingstate];
 	}
 
 	if (difftime > 2 * CURSOR_FLASH_INTERVAL)
@@ -174,7 +174,7 @@ static void OLED_Page1(void)
 	OLED_StatusLine(48);
 }
 
-/* 编码器 2 的五行：延音 / 表情 / 混响 / 合唱 / 调制 */
+/* 编码器 2 的两行：延音 / 力度 */
 static void OLED_Page2(void)
 {
 	char str[50];
@@ -182,17 +182,8 @@ static void OLED_Page2(void)
 	sprintf(str, "延音踏板:%d", MIDI_Param->DamperPedal_state);
 	OLED_PrintString(0, 0, str, &font12x12, OLED_COLOR_NORMAL);
 
-	sprintf(str, "表情:%d", MIDI_Param->Expression);
+	sprintf(str, "力度:%d", MIDI_Param->Expression);
 	OLED_PrintString(0, 12, str, &font12x12, OLED_COLOR_NORMAL);
-
-	sprintf(str, "混响:%d", MIDI_Param->Reverb);
-	OLED_PrintString(0, 24, str, &font12x12, OLED_COLOR_NORMAL);
-
-	sprintf(str, "合唱:%d", MIDI_Param->Chorus);
-	OLED_PrintString(0, 36, str, &font12x12, OLED_COLOR_NORMAL);
-
-	sprintf(str, "调制轮:%d", MIDI_Param->Modulation);
-	OLED_PrintString(0, 48, str, &font12x12, OLED_COLOR_NORMAL);
 }
 
 void OLED_Param_Update(void)

@@ -739,6 +739,7 @@ static void plApiDel(void)
 static File  gUpFile;
 static bool  gUpOK = false;
 static char  gUpName[PL_NAME_MAX];
+static uint32_t gUpT0 = 0;      /* 上传起始时刻，结束时算实测速率 */
 
 static void plUpload(void)
 {
@@ -746,6 +747,7 @@ static void plUpload(void)
 
     if (up.status == UPLOAD_FILE_START) {
         gUpOK = false;
+        gUpT0 = millis();
 
         /* 上传期间 loop 被 HTTP 占住，playerPump 不跑，
            在放的曲子会攒一堆过期事件、结束后一次性爆出来。先把播放停掉。 */
@@ -777,6 +779,11 @@ static void plUpload(void)
         }
     } else if (up.status == UPLOAD_FILE_END) {
         if (gUpFile) gUpFile.close();
+        uint32_t ms = millis() - gUpT0;
+        if (ms == 0) ms = 1;
+        Serial.printf("[UP] mid %u B / %u ms = %u KB/s\n",
+                      (unsigned)up.totalSize, (unsigned)ms,
+                      (unsigned)((up.totalSize / 1024u) * 1000u / ms));
         Serial.printf("[UP] 完成，%u 字节\n", (unsigned)up.totalSize);
     } else if (up.status == UPLOAD_FILE_ABORTED) {
         if (gUpFile) gUpFile.close();

@@ -231,22 +231,19 @@ static void link_apply_param(uint8_t id, uint8_t value)
 		VS1053_MIDI_SetDamperPedal(&hvs1053, ch, (uint8_t)p->DamperPedal_state);
 		break;
 
-	case LINK_P_MODULATION:                  /* 调制轮 0~127 */
+	case LINK_P_MODULATION:                  /* 调制轮：VS1053 内置合成器不实现，保留 ID 不再下发 */
 		if (value > 127) value = 127;
 		p->Modulation = value;
-		VS1053_MIDI_SetModulation(&hvs1053, ch, value);
 		break;
 
-	case LINK_P_REVERB:                      /* 混响 0~127 */
+	case LINK_P_REVERB:                      /* 混响：同上，仅存值兼容旧网页 */
 		if (value > 127) value = 127;
 		p->Reverb = value;
-		VS1053_MIDI_SetReverb(&hvs1053, ch, value);
 		break;
 
-	case LINK_P_CHORUS:                      /* 合唱 0~127 */
+	case LINK_P_CHORUS:                      /* 合唱：同上 */
 		if (value > 127) value = 127;
 		p->Chorus = value;
-		VS1053_MIDI_SetChorus(&hvs1053, ch, value);
 		break;
 
 	case LINK_P_EXPRESSION:                  /* 力度（原表情 CC11）：作 NoteOn 触键力度，不再发 CC11 */

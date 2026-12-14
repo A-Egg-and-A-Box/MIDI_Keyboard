@@ -193,10 +193,12 @@ input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;bac
 .btn.ghost{background:transparent}
 .btn.danger{color:#ffc2cc;border-color:rgba(251,113,133,.35);background:rgba(251,113,133,.08)}
 .btn.sm{padding:6px 12px;font-size:12px}
-.upbar{display:flex;align-items:center;gap:10px;margin:8px 0 0}
-.uptrack{flex:1;height:8px;border-radius:6px;background:rgba(255,255,255,.09);overflow:hidden}
+.upbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 0}
+.uptrack{flex:1 1 140px;min-width:90px;height:10px;border-radius:6px;background:rgba(255,255,255,.09);overflow:hidden}
 .upfill{height:100%;width:0;border-radius:6px;background:linear-gradient(135deg,var(--acc),#5eead4);transition:width .15s}
-.uptxt{font-size:12px;color:var(--dim);white-space:nowrap;min-width:120px}
+.uptxt{font-size:12px;color:var(--dim);white-space:nowrap;flex:0 1 auto;min-width:0}
+@keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+.upfill.indet{width:40%!important;animation:indet 1.1s infinite linear}
 
 /* ---------- 列表 ---------- */
 .list{display:flex;flex-direction:column;gap:7px;margin-top:4px}
@@ -243,6 +245,22 @@ input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;bac
 .tline{height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:16px;width:100%}
 .tline > i{display:block;height:100%;width:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .1s linear}
 .goalbar{display:flex;justify-content:space-between;font-size:11px;color:var(--dim2);margin-top:9px;font-variant-numeric:tabular-nums}
+
+/* 音高对照：15 格一排，目标音高亮 */
+.pitchref{margin:13px 0 0}
+.prhead{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--dim);margin-bottom:7px}
+.prhead em{font-style:normal;font-size:11px;color:var(--dim2)}
+.prgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.prcell{
+  border-radius:9px;border:1px solid var(--line);background:var(--card2);
+  padding:6px 2px;text-align:center;cursor:pointer;transition:.15s;
+}
+.prcell b{display:block;font-size:12px;color:#cfdae8;font-weight:700}
+.prcell s{display:block;font-size:10.5px;color:var(--dim2);text-decoration:none;margin-top:1px}
+.prcell.tgt{border-color:rgba(45,212,191,.75);background:rgba(45,212,191,.16);
+  box-shadow:0 0 0 1px rgba(45,212,191,.35) inset}
+.prcell.tgt b{color:#b6f7ea}
+.prcell.dead{opacity:.35}
 
 /* ---------- 日志 ---------- */
 #logtxt{
@@ -329,10 +347,7 @@ details li{margin:5px 0}
     <div class="grp">旋钮 2 页 · 音效</div>
     <div class="row"><label>延音</label><button class="sw" id="bDam">关闭</button><span class="val" id="vDam">关闭</span></div>
     <div class="row"><label>力度</label><input type="range" id="sExp" min="0" max="127" value="100"><span class="val" id="vExp">100</span></div>
-    <div class="row"><label>混响</label><input type="range" id="sRev" min="0" max="127" value="0"><span class="val" id="vRev">0</span></div>
-    <div class="row"><label>合唱</label><input type="range" id="sCho" min="0" max="127" value="0"><span class="val" id="vCho">0</span></div>
-    <div class="row"><label>调制</label><input type="range" id="sMod" min="0" max="127" value="0"><span class="val" id="vMod">0</span></div>
-    <div class="hint">力度 = 按键触键轻重（NoteOn 音量），越大越响。混响(CC91)、合唱(CC93)、调制(CC1)是 MIDI 标准效果控制器；VS1053 内置合成器未接外部效果器，这三项调节变化很弱，仅作兼容保留。</div>
+    <div class="hint">力度 = 按键触键轻重（NoteOn 音量），越大越响。混响/合唱/调制 VS1053 内置合成器不实现，已从界面移除。</div>
   </div>
 
 </div>
@@ -441,6 +456,10 @@ details li{margin:5px 0}
       <div class="tline"><i id="pTime"></i></div>
       <div class="goalbar"><span>目标 +10</span><span>失败 -5</span></div>
     </div>
+    <div class="pitchref">
+      <div class="prhead">按键 ⇄ 音高对照<em id="prHint">和目标音对照着找</em></div>
+      <div class="prgrid" id="pRef"></div>
+    </div>
     <div class="hint">音名按当前八度/大调算，和板上同一格永远是同一个音。
       按错或超时都 -1。想换难度就调八度和音量以外的参数。</div>
   </div>
@@ -493,7 +512,7 @@ details li{margin:5px 0}
     <details><summary>屏上和网页怎么对应</summary>
       <ul>
         <li>OLED 第 1 页 = 上面「旋钮 1 页」：乐器、八度、大调、音量，加一行状态。</li>
-        <li>OLED 第 2 页 = 「旋钮 2 页」：延音、表情、混响、合唱、调制，五行对位。</li>
+        <li>OLED 第 2 页 = 「旋钮 2 页」：延音、力度，两行对位（混响/合唱/调制已删）。</li>
         <li>OLED 光标那条横线 = 这里标题里的「光标在 第X页 XX」。</li>
       </ul>
     </details>
@@ -625,6 +644,7 @@ function refreshKeys(){
   document.getElementById('keyInfo').textContent=
     MAJOR_NAMES[pMaj]+' 大调 · 八度 '+pOct+' ('+OCT_NAMES[pOct]+')';
   markKeys();
+  buildPitchRef();
   let bad=0; for(let i=0;i<15;i++) if(noteOf(i)>127) bad++;
   document.getElementById('keyTip').textContent = bad>0
     ? '注意：当前八度/大调下有 '+bad+' 个键超出 MIDI 音域（>127），板上按也不出声，降一个八度即可。'
@@ -641,7 +661,7 @@ function applyNotes(a){ lastAct=Array.isArray(a)?a:[]; markKeys(); }
  *  收帧
  * ======================================================================= */
 let lastRxTs=0, curPage=1, curCursor=0, curFlags=0, curScreen=0;
-const CURSOR_NAME={1:['乐器','八度','大调','音量'],2:['延音','表情','混响','合唱','调制']};
+const CURSOR_NAME={1:['乐器','八度','大调','音量'],2:['延音','力度']};
 const SCR={0:{n:'待机',h:'等 STM32 上报界面…'},8:{n:'弹奏中',h:'按琴键、按板上键盘都能弹'}};
 
 function onFrame(type,pl){
@@ -696,9 +716,6 @@ const uiMap=[
   ['sOct','vOct',()=>pOct,v=>v+' ('+OCT_NAMES[v]+')'],
   ['sMaj','vMaj',()=>pMaj,v=>MAJOR_NAMES[v]+' 大调'],
   ['sExp','vExp',()=>pExp,v=>v],
-  ['sRev','vRev',()=>pRev,v=>v],
-  ['sCho','vCho',()=>pCho,v=>v],
-  ['sMod','vMod',()=>pMod,v=>v],
   ['sVol','vVol',()=>pVol,v=>v]
 ];
 function syncParams(){
@@ -759,19 +776,36 @@ function sendParam(id,v){ if(send(build(0x03,[id,v]))) log('tx','PARAM_SET #'+id
 function sendKeyNote(idx,vel,on){ send(build(0x07,[idx,pExp,on?1:0])); }
 
 /* 通用上传：XMLHttpRequest 才能拿 onprogress 进度，fetch 拿不到；
-   curXhr 供“取消”按钮 abort，后端收到 ABORTED 会自己删掉半截文件。 */
+   curXhr 供“取消”按钮 abort，后端收到 ABORTED 会自己删掉半截文件。
+
+   ui = {bar,fill,txt,em}：进度条、填充、文字、卡片标题右侧那行小字。
+   标题那行是兜底：就算浏览器没给 lengthComputable、或者竖屏下进度条被挤到
+   看不见的地方，卡片标题上也会一直显示百分比，不会"没反应"。 */
 let curXhr=null;
-function uploadOne(url,f,onProg,onDone){
+function upSetPct(ui,loaded,total,name,i,n){
+  const pct=total?Math.round(loaded/total*100):0;
+  if(ui.fill){ ui.fill.classList.remove('indet'); ui.fill.style.width=pct+'%'; }
+  if(ui.txt)  ui.txt.textContent='上传 '+i+'/'+n+' · '+pct+'%';
+  if(ui.em)   ui.em.textContent='上传 '+i+'/'+n+' · '+pct+'%';
+  if(!total && ui.fill) ui.fill.classList.add('indet');
+  return pct;
+}
+function uploadOne(url,f,ui,i,n,onDone){
   const fd=new FormData(); fd.append('f',f,f.name);
   const xhr=new XMLHttpRequest();
   curXhr=xhr;
   xhr.open('POST',url);
-  xhr.upload.onprogress=function(e){ if(e.lengthComputable) onProg(e.loaded,e.total); };
+  xhr.upload.onprogress=function(e){
+    if(e.lengthComputable) upSetPct(ui,e.loaded,e.total,f.name,i,n);
+  };
   xhr.onload=function(){ curXhr=null; let t=''; try{t=xhr.responseText;}catch(_){} onDone(xhr.status===200,t); };
   xhr.onerror=function(){ curXhr=null; onDone(false,''); };
   xhr.onabort=function(){ curXhr=null; onDone(false,'__abort__'); };
   xhr.send(fd);
+  /* 浏览器 1 秒还没回进度事件，先放滚动条纹，让人知道在传 */
+  setTimeout(function(){ if(curXhr===xhr && ui.fill){ ui.fill.classList.add('indet'); } },900);
 }
+function abortUpload(){ if(curXhr){ curXhr.abort(); curXhr=null; } }
 function abortUpload(){ if(curXhr){ curXhr.abort(); curXhr=null; } }
 
 /* =========================================================================
@@ -939,21 +973,22 @@ function listenMp3(name){
 function upMp3(files){
   if(!files.length) return;
   let i=0;
-  const bar=document.getElementById('mp3UpBar'),
-        fill=document.getElementById('mp3UpFill'),
-        txt=document.getElementById('mp3UpTxt');
-  bar.style.display='flex';
+  const ui={ bar:document.getElementById('mp3UpBar'),
+             fill:document.getElementById('mp3UpFill'),
+             txt:document.getElementById('mp3UpTxt'),
+             em:document.getElementById('mp3Info') };
+  ui.bar.style.display='flex';
+  /* 竖屏时卡片可能在屏幕外，先滚过去，保证进度条真的能被看到 */
+  setTimeout(function(){ try{ ui.bar.scrollIntoView({block:'center',behavior:'smooth'}); }catch(_){} },60);
   const next=function(){
-    if(i>=files.length){ bar.style.display='none'; loadMp3(); return; }
+    if(i>=files.length){ ui.bar.style.display='none'; loadMp3(); return; }
     const f=files[i++];
-    txt.textContent='上传 '+i+'/'+files.length+' · '+f.name;
-    fill.style.width='0%';
-    uploadOne('/api/mp3up',f,
-      function(loaded,total){ fill.style.width=(total?loaded/total*100:0)+'%'; },
-      function(ok,t){
-        if(t==='__abort__'){ bar.style.display='none'; return; }
-        log(ok?'rx':'er',(ok?'已存 ':'失败 ')+f.name); next();
-      });
+    ui.fill.classList.remove('indet'); ui.fill.style.width='0%';
+    ui.txt.textContent='上传 '+i+'/'+files.length+' · 0%';
+    uploadOne('/api/mp3up',f,ui,i,files.length,function(ok,t){
+      if(t==='__abort__'){ ui.bar.style.display='none'; loadMp3(); return; }
+      log(ok?'rx':'er',(ok?'已存 ':'失败 ')+f.name); next();
+    });
   };
   next();
 }
@@ -1136,8 +1171,8 @@ const GP={ run:false, score:0, streak:0, best:0, target:-1, tEnd:0, tStart:0,
            limit:3000, raf:0, locked:false, first:true };
 
 function pitchStart(){
-  if(GP.run){ GP.run=false; document.getElementById('bPitch').textContent='开始';
-    document.getElementById('pSub').textContent='已结束，点「开始」重来'; return; }
+  if(GP.run){ GP.run=false; GP.target=-1; document.getElementById('bPitch').textContent='开始';
+    document.getElementById('pSub').textContent='已结束，点「开始」重来'; markPitchRef(); return; }
   GP.run=true; GP.score=0; GP.streak=0; GP.locked=false; GP.first=true;
   document.getElementById('bPitch').textContent='结束';
   document.getElementById('pScore').textContent='0';
@@ -1148,6 +1183,39 @@ function pitchStart(){
   /* 先给 1.2s 缓冲再出题，避免一上来就 3 秒倒计时把人扣懵 */
   setTimeout(function(){ if(GP.run) pitchNext(); }, 1200);
   log('sy','音高反应开始');
+}
+
+/* 15 格 ⇄ 音高对照表：新手不用背键位，照着找就行。
+   点一下会试发那个音（短按，由 STM32 那边保证最短发声时长）。 */
+function buildPitchRef(){
+  const box=document.getElementById('pRef');
+  if(!box) return;
+  box.innerHTML='';
+  for(let i=0;i<15;i++){
+    const d=document.createElement('div');
+    d.className='prcell';
+    const n=noteOf(i);
+    const dead=(n>127);
+    d.innerHTML='<b>'+noteName(n)+'</b><s>'+(dead?'超域':('第 '+(i+1)+' 格'))+'</s>';
+    if(dead) d.classList.add('dead');
+    d.addEventListener('pointerdown',function(e){
+      e.preventDefault();
+      if(dead) return;
+      d.classList.add('tgt');
+      sendKeyNote(i,100,1);
+      setTimeout(function(){ sendKeyNote(i,0,0); if(GP.target!==i) d.classList.remove('tgt'); },120);
+    });
+    box.appendChild(d);
+  }
+  markPitchRef();
+}
+function markPitchRef(){
+  const box=document.getElementById('pRef');
+  if(!box) return;
+  const cells=box.children;
+  for(let i=0;i<cells.length;i++){
+    cells[i].classList.toggle('tgt', GP.run && GP.target===i);
+  }
 }
 
 function pitchNext(){
@@ -1161,6 +1229,7 @@ function pitchNext(){
   document.getElementById('pSub').textContent='第 '+(GP.target+1)+' 格 · '+fmtSec(GP.limit/1000)+' 秒内按下';
   document.getElementById('pTime').style.width='100%';
   if(!GP.raf) GP.raf=requestAnimationFrame(pitchLoop);
+  markPitchRef();
 }
 
 function pitchLoop(ts){
@@ -1200,6 +1269,7 @@ function pitchEnd(kind){
   document.getElementById('pSub').textContent = kind==='win'
     ? '拿到 +10，挑战成功。再来一局？' : '-5，挑战失败。降难度：把八度调低一点';
   document.getElementById('pTime').style.width='0%';
+  markPitchRef();
   log(kind==='win'?'rx':'er', kind==='win'?'音高反应通关':'音高反应失败');
 }
 
@@ -1233,9 +1303,6 @@ bindSlider('sIns',P.INSTRUMENT,v=>{document.getElementById('vIns').textContent=I
 bindSlider('sOct',P.OCTAVE,   v=>{document.getElementById('vOct').textContent=v+' ('+OCT_NAMES[v]+')';});
 bindSlider('sMaj',P.MAJOR,    v=>{document.getElementById('vMaj').textContent=MAJOR_NAMES[v]+' 大调';});
 bindSlider('sExp',P.EXPRESSION,v=>{document.getElementById('vExp').textContent=v;});
-bindSlider('sRev',P.REVERB,   v=>{document.getElementById('vRev').textContent=v;});
-bindSlider('sCho',P.CHORUS,   v=>{document.getElementById('vCho').textContent=v;});
-bindSlider('sMod',P.MODULATION,v=>{document.getElementById('vMod').textContent=v;});
 bindSlider('sVol',P.VOLUME,   v=>{document.getElementById('vVol').textContent=v;});
 
 document.getElementById('bDam').addEventListener('click',function(){ sendParam(P.DAMPER,pDam?0:1); });
@@ -1278,21 +1345,21 @@ document.getElementById('bRefresh').addEventListener('click',loadSongs);
 document.getElementById('fileIn').addEventListener('change',function(){
   const files=Array.from(this.files||[]); if(!files.length) return;
   let i=0;
-  const bar=document.getElementById('fsUpBar'),
-        fill=document.getElementById('fsUpFill'),
-        txt=document.getElementById('fsUpTxt'),
-        btn=document.getElementById('bUp');
-  bar.style.display='flex'; btn.disabled=true;
+  const ui={ bar:document.getElementById('fsUpBar'),
+             fill:document.getElementById('fsUpFill'),
+             txt:document.getElementById('fsUpTxt'),
+             em:document.getElementById('fsInfo') };
+  const btn=document.getElementById('bUp');
+  ui.bar.style.display='flex'; btn.disabled=true;
+  setTimeout(function(){ try{ ui.bar.scrollIntoView({block:'center',behavior:'smooth'}); }catch(_){} },60);
   (function next(){
-    if(i>=files.length){ bar.style.display='none'; btn.disabled=false; btn.textContent='上传 .mid';
+    if(i>=files.length){ ui.bar.style.display='none'; btn.disabled=false; btn.textContent='上传 .mid';
       document.getElementById('fileIn').value=''; loadSongs(); return; }
     const f=files[i++];
-    txt.textContent='上传 '+i+'/'+files.length+' · '+f.name;
-    fill.style.width='0%';
-    uploadOne('/api/upload',f,
-      function(loaded,total){ fill.style.width=(total?loaded/total*100:0)+'%'; },
-      function(ok,t){
-        if(t==='__abort__'){ bar.style.display='none'; btn.disabled=false; btn.textContent='上传 .mid'; return; }
+    ui.fill.classList.remove('indet'); ui.fill.style.width='0%';
+    ui.txt.textContent='上传 '+i+'/'+files.length+' · 0%';
+    uploadOne('/api/upload',f,ui,i,files.length,function(ok,t){
+        if(t==='__abort__'){ ui.bar.style.display='none'; btn.disabled=false; btn.textContent='上传 .mid'; return; }
         let name=f.name,okf=ok;
         try{ const j=JSON.parse(t); if(j){ okf=!!j.ok; name=j.n||name; } }catch(_){}
         log(okf?'rx':'er',(okf?'已存 ':'失败 ')+name); next();
