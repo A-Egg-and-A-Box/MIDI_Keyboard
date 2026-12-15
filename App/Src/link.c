@@ -565,6 +565,26 @@ void Link_Poll(void)
 	uint16_t pos;
 	uint32_t now;
 
+	/* 周期上报放在最前面：DMA 没起来也得先把状态推出去，
+	   否则网页端只会看到"连不上 STM32"，根本分不清是收坏了还是板子没跑。 */
+	now = HAL_GetTick();
+
+	/* MP3 看门狗：ESP32 断线/网页关掉后不会再有 AUDIO 帧，
+	   如果不自动退出，芯片会一直停在"放歌模式"，琴就永远弹不响了。 */
+	if (audio_mode && (uint32_t)(now - last_audio_tick) > 3000)
+	{
+		link_audio_switch(0);
+	}
+
+	if ((uint32_t)(now - last_report_tick) >= 500)
+	{
+		last_report_tick = now;
+		Link_SendState();
+		Link_SendParamReport();
+		Link_SendDiag();
+		Link_SendUiState();
+	}
+
 	/* DMA 没起来就再试一次，防止上电顺序问题导致串口收不到东西 */
 	if (!rx_armed)
 	{
@@ -590,25 +610,6 @@ void Link_Poll(void)
 		{
 			rx_tail = 0;
 		}
-	}
-
-	/* 每 500ms 主动推一次状态和参数，网页端即使自己不轮询也能保持同步 */
-	now = HAL_GetTick();
-
-	/* MP3 看门狗：ESP32 断线/网页关掉后不会再有 AUDIO 帧，
-	   如果不自动退出，芯片会一直停在"放歌模式"，琴就永远弹不响了。 */
-	if (audio_mode && (uint32_t)(now - last_audio_tick) > 3000)
-	{
-		link_audio_switch(0);
-	}
-
-	if ((uint32_t)(now - last_report_tick) >= 500)
-	{
-		last_report_tick = now;
-		Link_SendState();
-		Link_SendParamReport();
-		Link_SendDiag();
-		Link_SendUiState();
 	}
 }
 

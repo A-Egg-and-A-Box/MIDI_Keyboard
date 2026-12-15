@@ -360,43 +360,18 @@ void setup(void)
                   LINK_BAUD, PIN_UART_RX, PIN_UART_TX);
 
     /* ---- 2. 联网 ----
-       热点永远开，路由器有配置才连 —— 也就是 AP+STA 同时在线。
-       以前是二选一：连上路由器就 WiFi.mode(WIFI_STA) 不开热点，
-       连不上就只开热点。结果是两个地址永远只有一个能用，
-       而大家以为"两个都能进"。 */
-    WiFi.mode(WIFI_AP_STA);
-    /* 关掉 WiFi 省电（modem sleep）：默认省电会让 STA 侧收发按 beacon 周期醒来，
-       实测按键往返会周期性抖 20~100ms。AP+STA 同时开时这项尤其明显。 */
+       只开热点，不连路由器。少一个 STA 后台重连，按键往返会稳一些，
+       也免得板子一直去试一个早就删掉的旧路由配置。 */
+    WiFi.mode(WIFI_AP);
+    /* 关掉 WiFi 省电（modem sleep）：默认省电会让收发按 beacon 周期醒来，
+       实测按键往返会周期性抖 20~100ms。 */
     WiFi.setSleep(false);
 
     bool apOK = WiFi.softAP(AP_SSID, AP_PASS);
     Serial.printf("[WiFi] 热点 %s : %s\n", apOK ? "已开启" : "开启失败", AP_SSID);
     Serial.printf("[WiFi] 密码 %s\n", AP_PASS);
     Serial.printf("[HTTP] 热点地址 http://%s/\n", WiFi.softAPIP().toString().c_str());
-
-    if (STA_SSID[0] != '\0') {
-        Serial.printf("[WiFi] 正在连接 \"%s\"", STA_SSID);
-        WiFi.begin(STA_SSID, STA_PASS);
-
-        uint32_t t0 = millis();
-        while (WiFi.status() != WL_CONNECTED && (uint32_t)(millis() - t0) < 15000) {
-            delay(250);
-            Serial.print('.');
-        }
-        Serial.println();
-
-        if (WiFi.status() == WL_CONNECTED) {
-            Serial.printf("[WiFi] 路由器已连，IP = %s\n", WiFi.localIP().toString().c_str());
-            Serial.printf("[HTTP] 路由地址 http://%s/\n", WiFi.localIP().toString().c_str());
-            led(0, 20, 0);
-        } else {
-            Serial.println("[WiFi] 路由器连不上，只走热点也能开网页");
-            led(20, 20, 0);
-        }
-    } else {
-        Serial.println("[WiFi] 没配路由器（STA_SSID 是空的），只跑热点");
-        led(20, 0, 0);
-    }
+    led(20, 0, 0);
 
     /* ---- 3. mDNS：iPhone / 部分安卓可以直接用 midi.local 打开 ---- */
     if (MDNS.begin("midi")) {

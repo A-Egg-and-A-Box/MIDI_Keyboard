@@ -11,8 +11,6 @@
  *  不做流控的话 STM32 的 DMA 环和 VS1053 的流缓冲都会被冲爆，声音会断续。
  * ========================================================================== */
 
-#include <WiFi.h>
-#include <Preferences.h>
 #include <FFat.h>
 
 #define NE_MP3_DIR    "/mp3"
@@ -27,12 +25,6 @@
 
 static WebServer        *ne_http = nullptr;
 static WebSocketsServer *ne_ws   = nullptr;
-
-/* ---------------- WiFi ---------------- */
-static Preferences nePrefs;
-static String  neSsid, nePass;
-static uint8_t neSta = 0;              /* 0=没配 1=连接中 2=已连 3=失败 */
-static uint32_t neStaTs = 0;
 
 /* ---------------- MP3 播放状态机 ---------------- */
 static File    neFile;
@@ -95,39 +87,6 @@ static void neFeedAck(uint8_t c)
         neAckSt = 0;
         break;
     default: neAckSt = 0; break;
-    }
-}
-
-/* ============================================================================
- *  WiFi：AP + STA 双模
- * ========================================================================== */
-static void neStaApply(void)
-{
-    if (neSsid.length() == 0) { neSta = 0; return; }
-
-    WiFi.mode(WIFI_AP_STA);            /* 热点照旧，额外挂一个 STA */
-    WiFi.begin(neSsid.c_str(), nePass.c_str());
-    neSta = 1;
-    neStaTs = millis();
-}
-
-static void neWifiLoop(void)
-{
-    if (neSta == 1) {
-        if (WiFi.status() == WL_CONNECTED) {
-            neSta = 2;
-        } else if ((uint32_t)(millis() - neStaTs) > 15000) {
-            neSta = 3;                  /* 15 秒连不上就认输，别一直卡在连接中 */
-        }
-    } else if (neSta == 2) {
-        if (WiFi.status() != WL_CONNECTED) {   /* 掉线了就重连 */
-            neSta = 3;
-            neStaTs = millis();
-        }
-    } else if (neSta == 3) {
-        if ((uint32_t)(millis() - neStaTs) > 20000) {
-            neStaApply();
-        }
     }
 }
 
@@ -566,10 +525,6 @@ static void neBegin(WebServer *h, WebSocketsServer *w)
     ne_http = h;
     ne_ws   = w;
 
-    nePrefs.begin("netcfg", false);
-    neSsid = nePrefs.getString("ssid", "");
-    nePass = nePrefs.getString("pass", "");
-
     if (!FFat.exists(NE_MP3_DIR)) FFat.mkdir(NE_MP3_DIR);
 
     ne_http->on("/api/mp3list",  HTTP_GET,  neApiMp3List);
@@ -580,8 +535,6 @@ static void neBegin(WebServer *h, WebSocketsServer *w)
     ne_http->on("/api/mp3del",   HTTP_POST, neApiMp3Del);
     ne_http->on("/api/mp3file",  HTTP_GET,  neApiMp3File);
     ne_http->on("/api/mp3up",    HTTP_POST, neApiMp3Up, neUpHandle);
-
-    if (neSsid.length()) neStaApply();
 }
 
 /* 每 3 秒报一次实际供给速率。
@@ -609,7 +562,6 @@ static void neMp3Stat(void)
 
 static void neLoop(void)
 {
-    neWifiLoop();
     neMp3Loop();
     neMp3Stat();
 }
