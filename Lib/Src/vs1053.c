@@ -150,12 +150,16 @@ uint16_t VS1053_ReadRegister(VS1053_HandleTypeDef *hvs, uint8_t reg){
    但只能管一个通道。SCI_VOL 在 DAC 之后，全局、立刻、一定有效。 */
 void VS1053_SetOutputVolume(VS1053_HandleTypeDef *hvs, uint8_t vol){
     uint8_t atten;
+    extern uint8_t Link_AudioMode(void);
     if (vol > 127) vol = 127;
     /* SCI_VOL 是"衰减值"，0.5 dB 一步（手册 8.7.1：0x0000=0 dB 最响，
        0xFEFE≈-127 dB 静音，高字节左声道、低字节右声道）。
        原来按 (127-vol)*2 整个 0~-127 dB 铺满：vol=90 就已经 -37 dB，
        3W 小功放上基本等于没声，所以体感是"90 以下全哑"。
-       改成满量程只到 -30 dB（atten 上限 60），滑块整段都能听出变化。 */
+       改成满量程只到 -30 dB（atten 上限 60），滑块整段都能听出变化。
+       MP3 解码器模式下再加 10 格（-5 dB）固定余量：最大只到 -5 dB，
+       不写 0x0000，避免峰值顶满 DAC 削波；MIDI 模式不加，保持原样。 */
     atten = (uint8_t)(((uint32_t)(127 - vol) * 60U) / 127U);
+    if (Link_AudioMode()) atten += 10;
     VS1053_WriteRegister(hvs, VS1053_SCI_VOL, ((uint16_t)atten << 8) | atten);
 }

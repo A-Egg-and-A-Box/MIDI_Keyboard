@@ -131,4 +131,8 @@ uint8_t Link_IsOnline(void);
    网页的音量滑块改的就是它，OLED 拿它显示同一行数字。 */
 uint8_t Link_GetVolume(void);
 
+/* 1 = 正在放 MP3（解码器模式），0 = MIDI 模式。
+   音量函数据此给 MP3 留 headroom，MIDI 模式不受影响。 */
+uint8_t Link_AudioMode(void);
+
 #endif /* INC_LINK_H_ */

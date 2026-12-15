@@ -78,6 +78,12 @@ static void link_audio_switch(uint8_t on)
 		VS1053_Audio_Clear();              /* 上一首的残渣不能带进新解码器 */
 		VS1053_Audio_Enter(&hvs1053);
 		audio_mode = 1;
+		/* Audio_Enter 内部把音量写死成 125，这里按当前音量重铺一次，
+		   让 MP3 的 headroom 映射生效（SetOutputVolume 看到 audio_mode=1 会加余量） */
+		if (MIDI_Param != 0)
+		{
+			VS1053_SetOutputVolume(&hvs1053, MIDI_Param->Volume);
+		}
 	}
 	else if (!on && audio_mode)
 	{
@@ -721,4 +727,10 @@ uint8_t Link_IsOnline(void)
 uint8_t Link_GetVolume(void)
 {
 	return (MIDI_Param != 0) ? (uint8_t)MIDI_Param->Volume : 125;
+}
+
+/* 1 = MP3 解码器模式，0 = MIDI 模式。音量函数据此给 MP3 留 headroom。 */
+uint8_t Link_AudioMode(void)
+{
+	return audio_mode;
 }
