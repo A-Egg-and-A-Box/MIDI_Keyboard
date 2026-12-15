@@ -386,6 +386,7 @@ details li{margin:5px 0}
       <button class="btn" id="bMp3Refresh">刷新</button>
       <input type="file" id="mp3In" accept=".mp3,audio/mpeg" multiple style="display:none">
     </div>
+    <div class="hint" id="mp3Cap">读取容量…</div>
     <div class="upbar" id="mp3UpBar" style="display:none">
       <div class="uptrack"><div class="upfill" id="mp3UpFill"></div></div>
       <span class="uptxt" id="mp3UpTxt"></span>
@@ -862,6 +863,11 @@ let seeking=false, seekHold=0;
 function loadMp3(){
   fetch('/api/mp3list').then(r=>r.json()).then(function(o){
     const box=document.getElementById('mp3songs'), info=document.getElementById('mp3Info');
+    const cap=document.getElementById('mp3Cap');
+    if(cap){
+      const freeMB=((o.free||0)/1048576).toFixed(1);
+      cap.textContent='剩余 '+freeMB+' MB · 约还能传 '+(o.est||0)+' 首（已预留 512KB 保护，不把盘塞满）';
+    }
     if(!o.list||!o.list.length){
       box.innerHTML='<div class="empty">还没有 MP3，点「上传 .mp3」</div>';
       info.textContent='空'; return;

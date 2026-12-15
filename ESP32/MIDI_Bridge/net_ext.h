@@ -17,6 +17,11 @@
 #define NE_WEB_PATH   "/web/index.html"
 #define NE_CHUNK      240          /* 一个 AUDIO 帧装多少字节码流 */
 
+/* 容量：512KB 是给 FAT 留的余量，不允许上传把盘塞满；
+   曲库为空时按 3.5MB/首 估算还能放几首（128kbps、4 分钟的歌约 3.8MB）。 */
+#define NE_FS_RESERVE   524288U
+#define NE_AVG_SONG     3670016U
+
 /* ---------------- 与 STM32 的帧类型（要和 link.h 对齐） ---------------- */
 #define NE_T_AUDIO     0x0F
 #define NE_T_AUDIO_CTL 0x10
@@ -361,6 +366,15 @@ static String neJsonEsc(const String &s)
     return o;
 }
 
+/* 可用容量：总容量 - 已用 - 预留余量，余量是 FAT 不能吃满的保护。 */
+static uint32_t neFsUsable(void)
+{
+    uint32_t tot = (uint32_t)FFat.totalBytes();
+    uint32_t used = (uint32_t)FFat.usedBytes();
+    uint32_t freeB = (tot > used + NE_FS_RESERVE) ? (tot - used - NE_FS_RESERVE) : 0;
+    return freeB;
+}
+
 /* ---- MP3 列表 ---- */
 static void neApiMp3List(void)
 {
@@ -370,8 +384,10 @@ static void neApiMp3List(void)
     j += (nePlay != 0) ? neSent : 0;
     j += ",\"cur\":\"";
     j += (nePlay != 0) ? neJsonEsc(neName) : String("");
-    j += "\",\"list\":[";
 
+    /* 先把列表和已用总字节攒出来，顺便算平均单首大小，用来估还能放几首 */
+    String listJson = "";
+    uint32_t szSum = 0, cnt = 0;
     File d = FFat.open(NE_MP3_DIR);
     bool first = true;
     uint16_t guard = 0;                 /* openNextFile 万一不返回空，别把 loop 挂死 */
@@ -379,17 +395,29 @@ static void neApiMp3List(void)
         File f = d.openNextFile();
         while (f && guard++ < 256) {
             if (!f.isDirectory()) {
-                if (!first) j += ',';
-                j += "{\"n\":\"";
-                j += neJsonEsc(String(f.name()));
-                j += "\",\"sz\":";
-                j += (uint32_t)f.size();
-                j += "}";
+                if (!first) listJson += ',';
+                listJson += "{\"n\":\"";
+                listJson += neJsonEsc(String(f.name()));
+                listJson += "\",\"sz\":";
+                listJson += (uint32_t)f.size();
+                listJson += "}";
+                szSum += (uint32_t)f.size();
+                cnt++;
                 first = false;
             }
             f = d.openNextFile();
         }
     }
+
+    uint32_t freeB = neFsUsable();
+    uint32_t avg = (cnt > 0) ? (szSum / cnt) : NE_AVG_SONG;
+    uint32_t est = (avg > 0) ? (freeB / avg) : 0;
+
+    j += "\",\"free\":";  j += freeB;
+    j += ",\"fs\":";      j += (uint32_t)FFat.totalBytes();
+    j += ",\"est\":";     j += est;
+    j += ",\"list\":[";
+    j += listJson;
     j += "]}";
     ne_http->sendHeader("Cache-Control", "no-store");
     ne_http->send(200, "application/json", j);
@@ -509,6 +537,8 @@ static void neApiMp3File(void)
 
 static File neUpFile;
 static uint32_t neUpT0 = 0;      /* 上传起始时刻，结束时算实测速率 */
+static uint32_t neUpWritten = 0; /* 已写入字节，用来对照可用容量上限 */
+static uint8_t  neUpOver = 0;    /* 超过可用容量，写完要删掉残文件 */
 
 static void neUpHandle(void)
 {
@@ -517,13 +547,26 @@ static void neUpHandle(void)
     if (up.status == UPLOAD_FILE_START) {
         neMp3Stop();                        /* 上传时别放，串口会堵 */
         neUpT0 = millis();
+        neUpWritten = 0;
+        neUpOver = 0;
         if (!FFat.exists(NE_MP3_DIR)) FFat.mkdir(NE_MP3_DIR);
         String p = String(NE_MP3_DIR) + "/" + up.filename;
         neUpFile = FFat.open(p.c_str(), FILE_WRITE);
     } else if (up.status == UPLOAD_FILE_WRITE) {
-        if (neUpFile) neUpFile.write(up.buf, up.currentSize);
+        /* 超过可用容量就不再写，残文件在 END 里删掉 */
+        if (neUpFile && neUpWritten < neFsUsable()) {
+            neUpFile.write(up.buf, up.currentSize);
+            neUpWritten += up.currentSize;
+        } else {
+            neUpOver = 1;
+        }
     } else if (up.status == UPLOAD_FILE_END) {
         if (neUpFile) neUpFile.close();
+        if (neUpOver) {
+            String p = String(NE_MP3_DIR) + "/" + up.filename;
+            FFat.remove(p.c_str());
+            Serial.printf("[UP] 超出可用容量，已删除《%s》\n", up.filename);
+        }
         uint32_t ms = millis() - neUpT0;
         if (ms == 0) ms = 1;
         /* 实测速率：判断上传慢到底卡在 FAT 写入还是 WiFi */
