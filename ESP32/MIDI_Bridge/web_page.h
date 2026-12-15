@@ -262,6 +262,22 @@ input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;bac
 .prcell.tgt b{color:#b6f7ea}
 .prcell.dead{opacity:.35}
 
+/* 乐器页：搜索框 + 128 音色格子 */
+.instsearch{width:100%;box-sizing:border-box;padding:9px 12px;border-radius:10px;
+  background:var(--card2);border:1px solid var(--line);color:#cfdae8;font-size:13px;
+  margin-bottom:12px;outline:none}
+.instsearch::placeholder{color:var(--dim2)}
+.instgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.instcell{border-radius:9px;border:1px solid var(--line);background:var(--card2);
+  padding:7px 4px;text-align:center;cursor:pointer;transition:.15s}
+.instcell b{display:block;font-size:11.5px;color:#cfdae8;font-weight:600;line-height:1.3}
+.instcell s{display:block;font-size:10px;color:var(--dim2);text-decoration:none}
+.instcell:hover{border-color:rgba(45,212,191,.45)}
+.instcell.on{border-color:rgba(45,212,191,.75);background:rgba(45,212,191,.16);
+  box-shadow:0 0 0 1px rgba(45,212,191,.35) inset}
+.instcell.on b{color:#b6f7ea}
+@media (max-width:480px){.instgrid{grid-template-columns:repeat(3,1fr)}}
+
 /* ---------- 日志 ---------- */
 #logtxt{
   height:190px;overflow:auto;border-radius:12px;background:rgba(0,0,0,.42);border:1px solid var(--line);
@@ -304,6 +320,7 @@ details li{margin:5px 0}
   <button class="on" data-tab="play">演奏</button>
   <button data-tab="lib">曲库</button>
   <button data-tab="game">游戏</button>
+  <button data-tab="inst">乐器</button>
   <button data-tab="set">设置</button>
 </div>
 
@@ -464,6 +481,16 @@ details li{margin:5px 0}
       按错或超时都 -1。想换难度就调八度和音量以外的参数。</div>
   </div>
 
+</div>
+
+<!-- ============ 乐器 ============ -->
+<div class="pane" id="pane-inst">
+  <div class="card">
+    <h2>乐器<em>128 种 GM 音色，点选即换</em></h2>
+    <input id="instSearch" class="instsearch" type="text" placeholder="搜索乐器名或编号，如：吉他 / 萨克斯 / 钢琴 / 25">
+    <div class="instgrid" id="instGrid"></div>
+    <div class="hint" id="instCount"></div>
+  </div>
 </div>
 
 <!-- ============ 设置 ============ -->
@@ -717,6 +744,7 @@ function syncParams(){
   bd.textContent=pDam?'开启':'关闭';
   document.getElementById('vDam').textContent=pDam?'开启':'关闭';
   refreshKeys();
+  refreshInstSel();
 }
 
 /* =========================================================================
@@ -1170,6 +1198,59 @@ function markPitchRef(){
   }
 }
 
+/* =======================================================================
+ *  乐器页：128 种 GM 音色列表 + 搜索，点格子直接换乐器
+ * ======================================================================= */
+function buildInstGrid(){
+  const box=document.getElementById('instGrid');
+  if(!box) return;
+  box.innerHTML='';
+  for(let i=0;i<128;i++){
+    const d=document.createElement('div');
+    d.className='instcell';
+    d.dataset.idx=i;
+    const name=INST_NAMES[i]||('乐器 '+(i+1));
+    d.innerHTML='<b>'+name+'</b><s>#'+(i+1)+'</s>';
+    d.addEventListener('click',function(){ selectInstrument(i); });
+    box.appendChild(d);
+  }
+  const q=document.getElementById('instSearch');
+  if(q) q.addEventListener('input',filterInst);
+  filterInst();
+  refreshInstSel();
+}
+function selectInstrument(i){
+  pIns=i;
+  sendParam(P.INSTRUMENT,i);
+  document.getElementById('vIns').textContent=INST_NAMES[i]||i;
+  refreshInstSel();
+  syncParams();
+  log('tx','换乐器 #'+(i+1)+' '+INST_NAMES[i]);
+}
+function filterInst(){
+  const qEl=document.getElementById('instSearch');
+  const box=document.getElementById('instGrid');
+  const cnt=document.getElementById('instCount');
+  if(!box) return;
+  const q=qEl.value.trim().toLowerCase();
+  let shown=0;
+  const cells=box.children;
+  for(let i=0;i<cells.length;i++){
+    const name=(INST_NAMES[i]||'').toLowerCase();
+    const num=String(i+1);
+    const hit=!q || name.indexOf(q)>=0 || num.indexOf(q)>=0;
+    cells[i].style.display=hit?'':'none';
+    if(hit) shown++;
+  }
+  if(cnt) cnt.textContent='显示 '+shown+' / 128 种';
+}
+function refreshInstSel(){
+  const box=document.getElementById('instGrid');
+  if(!box) return;
+  const cells=box.children;
+  for(let i=0;i<cells.length;i++) cells[i].classList.toggle('on',i===pIns);
+}
+
 function pitchNext(){
   if(!GP.run) return;
   GP.target=Math.floor(Math.random()*15);
@@ -1359,7 +1440,7 @@ window.addEventListener('resize',function(){ resizeTiles(); });
 /* =========================================================================
  *  启动
  * ======================================================================= */
-buildKeys(); syncParams(); setDot('dWifi',true); connect();
+buildKeys(); buildInstGrid(); syncParams(); setDot('dWifi',true); connect();
 loadSongs(); loadMp3(); resizeTiles();
 
 setInterval(function(){ if(listenBusy) return; if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
