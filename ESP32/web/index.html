@@ -1167,6 +1167,11 @@ function pitchNext(){
   document.getElementById('pTime').style.width='100%';
   if(!GP.raf) GP.raf=requestAnimationFrame(pitchLoop);
   markPitchRef();
+  /* 目标音出现时喇叭先响一下，给耳朵一个参照，300ms 后松开 */
+  if(n<=127){
+    sendKeyNote(GP.target,100,1);
+    setTimeout(function(){ sendKeyNote(GP.target,0,0); },300);
+  }
 }
 
 function pitchLoop(ts){
