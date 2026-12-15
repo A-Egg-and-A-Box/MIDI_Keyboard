@@ -385,6 +385,7 @@ details li{margin:5px 0}
     </div>
     <div class="btnrow">
       <button class="btn primary" id="bMp3Play">从头播放</button>
+      <button class="btn" id="bMp3Pause" disabled>暂停</button>
       <button class="btn" id="bMp3Stop">停止</button>
       <button class="btn ghost" id="bMp3Rw">-10s</button>
       <button class="btn ghost" id="bMp3Ff">+10s</button>
@@ -870,7 +871,7 @@ function togglePause(){ if(plState===1) songCtl('pause'); else if(plState===2) s
 /* =========================================================================
  *  MP3：播放器 + 进度条拖动
  * ======================================================================= */
-let mp3Timer=null, mp3Dur=0, mp3Pos=0, mp3Br=0, mp3Playing=false;
+let mp3Timer=null, mp3Dur=0, mp3Pos=0, mp3Br=0, mp3Playing=false, mp3Paused=false;
 let seeking=false, seekHold=0;
 
 function loadMp3(){
@@ -898,14 +899,18 @@ function pollMp3(){
   if(listenBusy) return;
   fetch('/api/mp3pos').then(r=>r.json()).then(function(o){
     mp3Playing=!!o.cur;
+    mp3Paused=!!o.paused;
     mp3Dur=o.dur||0; mp3Pos=o.pos||0; mp3Br=o.br||0;
 
     document.getElementById('mp3Name').textContent=o.cur||'未在播放';
     document.getElementById('mp3Br').textContent=mp3Playing?(mp3Br+' kbps'):'--';
     document.getElementById('mp3Br').classList.toggle('on',mp3Playing);
     const st=document.getElementById('mp3State');
-    st.textContent=mp3Playing?'播放中':'空闲';
+    st.textContent=mp3Playing?(mp3Paused?'暂停中':'播放中'):'空闲';
     st.classList.toggle('on',mp3Playing);
+    const pb=document.getElementById('bMp3Pause');
+    pb.textContent=mp3Paused?'继续':'暂停';
+    pb.disabled=!mp3Playing;
 
     if(mp3Playing){
       const sec=o.sec||0;
@@ -947,8 +952,12 @@ function playMp3(name){
 }
 function stopMp3(){ post('/api/mp3ctl?a=stop').then(function(){ seeking=false; pollMp3(); }); }
 
-/* MP3 没有办法真暂停：SM_STREAM 里一停供就是断流，恢复要重新找帧，
-   会有明显的一声爆。所以这个按钮只做"从头再放一遍"，中途要停用「停止」。 */
+/* 暂停：文件不关、位置不动，只停供码流；继续从原处接着放 */
+function pauseMp3(){ post('/api/mp3ctl?a=pause').then(function(){ setTimeout(pollMp3,200); }); }
+function resumeMp3(){ post('/api/mp3ctl?a=resume').then(function(){ setTimeout(pollMp3,200); }); }
+function togglePause(){ mp3Paused ? resumeMp3() : pauseMp3(); }
+
+/* 从头播放：再放一遍这首 */
 function toggleMp3(){
   if(!lastMp3){ log('er','先点列表里的曲名开始播放'); return; }
   playMp3(lastMp3);
@@ -1369,6 +1378,7 @@ document.getElementById('bDam').addEventListener('click',function(){ sendParam(P
 })();
 
 document.getElementById('bMp3Play').addEventListener('click',toggleMp3);
+document.getElementById('bMp3Pause').addEventListener('click',togglePause);
 document.getElementById('bMp3Stop').addEventListener('click',stopMp3);
 document.getElementById('bMp3Rw').addEventListener('click',function(){ if(mp3Dur) doSeek(Math.max(0,mp3Dur*(+document.getElementById('mp3Seek').value/1000)-10)); });
 document.getElementById('bMp3Ff').addEventListener('click',function(){ if(mp3Dur) doSeek(Math.min(mp3Dur,mp3Dur*(+document.getElementById('mp3Seek').value/1000)+10)); });

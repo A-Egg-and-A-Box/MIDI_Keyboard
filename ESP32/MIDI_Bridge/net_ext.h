@@ -30,6 +30,7 @@ static WebSocketsServer *ne_ws   = nullptr;
 static File    neFile;
 static String  neName;
 static uint8_t nePlay = 0;             /* 0=空闲 1=等CTL应答 2=发数据 5=等收尾 4=等CTL关 */
+static uint8_t nePaused = 0;           /* 暂停：文件不关、位置不动，只停供码流 */
 static uint8_t neInflight = 0;         /* 已经发出、还没等到 ACK 的块数 */
 static uint32_t neTotal = 0, neSent = 0, neLastAct = 0;
 static volatile uint8_t neAudioAck = 0;   /* 收到几个块 ACK，用计数而不是标志 */
@@ -101,6 +102,7 @@ static void neMp3Stop(void)
     }
     if (neFile) neFile.close();
     nePlay = 0;
+    nePaused = 0;
     neInflight = 0;
     neAudioAck = 0;
     neAudioNak = 0;
@@ -183,6 +185,7 @@ static int neMp3Start(const String &name)
     neNakTotal = 0;
     neLastTake = 0;
     neInflight = 0;
+    nePaused = 0;
     nePlay = 1;
     neLastAct = millis();
     return 1;
@@ -239,6 +242,7 @@ static int neMp3Seek(uint32_t sec)
     neCachePos = 0;
     neSent     = off;
     neInflight = 0;
+    nePaused   = 0;
     neAudioAck = 0;
     neAudioNak = 0;
     neNakTotal = 0;
@@ -252,6 +256,10 @@ static int neMp3Seek(uint32_t sec)
 static void neMp3Loop(void)
 {
     if (nePlay == 0) return;
+
+    /* 暂停：只停供码流，文件和字节位置都留着；
+       每圈刷新 neLastAct，别让 6 秒看门狗把它当卡死收掉。 */
+    if (nePaused) { neLastAct = millis(); return; }
 
     /* 先把攒下的块 ACK 全部消费掉 */
     while (neAudioAck > 0) {
@@ -407,6 +415,7 @@ static void neApiMp3Pos(void)
     j += ",\"br\":";     j += neBitrate;
     j += ",\"dur\":";    j += dur;                      /* 总时长（秒），网页画进度条用 */
     j += ",\"sec\":";    j += now;                      /* 当前秒，网页显示时间用 */
+    j += ",\"paused\":"; j += nePaused;
     j += "}";
     ne_http->sendHeader("Cache-Control", "no-store");
     ne_http->send(200, "application/json", j);
@@ -440,7 +449,24 @@ static void neApiMp3Play(void)
 static void neApiMp3Ctl(void)
 {
     String a = ne_http->arg("a");
-    if (a == "stop") neMp3Stop();
+    if (a == "stop") {
+        neMp3Stop();
+    } else if (a == "pause") {
+        /* 清掉板上 ring，恢复时不会把攒的旧块爆出来；位置留在 neSent。 */
+        if (nePlay != 0 && !nePaused) {
+            uint8_t clr = 2;
+            plSendFrame(NE_T_AUDIO_CTL, &clr, 1);
+            nePaused = 1;
+            neInflight = 0;
+            neLastAct = millis();
+        }
+    } else if (a == "resume") {
+        if (nePaused) {
+            nePaused = 0;
+            neLastAct = millis();
+            neNextSend = millis() + 10;
+        }
+    }
     ne_http->sendHeader("Cache-Control", "no-store");
     ne_http->send(200, "application/json", "{\"ok\":1}");
 }
