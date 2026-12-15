@@ -470,20 +470,6 @@ details li{margin:5px 0}
 <div class="pane" id="pane-set">
 
   <div class="card">
-    <h2>联网<em id="netIp">未配置</em></h2>
-    <div class="netgrid">
-      <input type="text" id="netSsid" placeholder="路由器 WiFi 名">
-      <input type="password" id="netPass" placeholder="密码（可留空）">
-    </div>
-    <div class="btnrow">
-      <button class="btn primary" id="bNetSave">连接路由器</button>
-      <button class="btn" id="bWebPull">从 GitHub 更新网页</button>
-    </div>
-    <div class="hint" id="netTip">填了路由器就 AP+STA 同时在线：热点 <b>MIDI-Keyboard</b> 永远在，
-      连上路由器后再多一个 IP，两个地址都能打开。</div>
-  </div>
-
-  <div class="card">
     <h2>调试<em>看协议在跑什么</em></h2>
     <div class="btnrow" style="margin:0 0 10px">
       <button class="btn" id="bHello">握手 HELLO</button>
@@ -498,7 +484,7 @@ details li{margin:5px 0}
     <details open><summary>怎么开始</summary>
       <ul>
         <li>通电直接进弹奏，没有菜单，不用按 K1~K4。</li>
-        <li>手机连 <b>MIDI-Keyboard / midi123456</b>，开 <b>192.168.4.1</b>。连了路由器后还能用路由器那个 IP。</li>
+        <li>手机连热点 <b>MIDI-Keyboard / midi123456</b>，浏览器开 <b>192.168.4.1</b>，不需要外网。</li>
         <li>板上 3×5 全是琴键，和网页琴键完全等价，可以一起按。</li>
       </ul>
     </details>
@@ -994,40 +980,6 @@ function upMp3(files){
 }
 
 /* =========================================================================
- *  联网
- * ======================================================================= */
-function netInfo(){
-  fetch('/api/net').then(r=>r.json()).then(function(o){
-    const el=document.getElementById('netIp');
-    if(o.sta===2){
-      el.textContent=o.ip;
-      document.getElementById('netChip').textContent=o.ip;
-      document.getElementById('netTip').innerHTML='已连上 <b>'+(o.ssid||'')+'</b>，IP <code>'+o.ip+
-        '</code>（'+o.rssi+' dBm）。热点 <b>MIDI-Keyboard</b> 同时也开着，两个地址都能进。';
-    }else if(o.sta===1){ el.textContent='连接中…'; }
-    else if(o.sta===3){ el.textContent='连接失败'; }
-    else { el.textContent='未配置（只有热点）'; }
-    if(o.ssid) document.getElementById('netSsid').value=o.ssid;
-  }).catch(function(e){ log('er','查网络失败：'+e); });
-}
-function netSave(){
-  const s=document.getElementById('netSsid').value.trim();
-  const p=document.getElementById('netPass').value;
-  if(!s){ alert('先填 WiFi 名'); return; }
-  document.getElementById('netIp').textContent='连接中…';
-  fetch('/api/net?ssid='+encodeURIComponent(s)+'&pass='+encodeURIComponent(p),{method:'POST'})
-    .then(function(){ setTimeout(netInfo,3000); });
-}
-function webPull(){
-  const tip=document.getElementById('netTip'); const old=tip.innerHTML;
-  tip.textContent='正在从 GitHub 下载网页…（最多 15 秒）';
-  post('/api/webpull').then(function(j){
-    if(j.ok){ tip.innerHTML='更新成功，'+fmtSize(j.sz)+'。刷新页面生效。'; log('rx','网页已更新：'+fmtSize(j.sz)); }
-    else{ tip.innerHTML='失败：'+(j.e||'未知')+'<br>'+old; log('er','拉网页失败：'+(j.e||'')); }
-  }).catch(function(e){ tip.innerHTML='请求失败：'+e+'<br>'+old; });
-}
-
-/* =========================================================================
  *  播放器回环状态
  * ======================================================================= */
 function applyPlayer(p){
@@ -1369,8 +1321,6 @@ document.getElementById('fileIn').addEventListener('change',function(){
 
 document.getElementById('bTiles').addEventListener('click',tilesStart);
 document.getElementById('bPitch').addEventListener('click',pitchStart);
-document.getElementById('bNetSave').addEventListener('click',netSave);
-document.getElementById('bWebPull').addEventListener('click',webPull);
 document.getElementById('bHello').addEventListener('click',sendHello);
 document.getElementById('bStatus').addEventListener('click',function(){ fetch('/api/status').then(r=>r.json()).then(function(o){ log('sy','WS '+o.ws_clients+' 端 · RSSI '+o.rssi+' · 运行 '+Math.floor(o.uptime_ms/1000)+'s'); }); });
 document.getElementById('bClear').addEventListener('click',clearLog);
@@ -1404,8 +1354,8 @@ window.addEventListener('resize',function(){ resizeTiles(); });
 /* =========================================================================
  *  启动
  * ======================================================================= */
-buildKeys(); syncParams(); connect();
-loadSongs(); loadMp3(); netInfo(); resizeTiles();
+buildKeys(); syncParams(); setDot('dWifi',true); connect();
+loadSongs(); loadMp3(); resizeTiles();
 
 setInterval(function(){ if(listenBusy) return; if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
 setInterval(function(){ if(mp3Playing) pollMp3(); },5000);

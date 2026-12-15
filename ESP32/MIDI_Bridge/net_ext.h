@@ -2,14 +2,9 @@
 #define NET_EXT_H
 
 /* ============================================================================
- *  net_ext.h —— 联网扩展：连路由器、从 GitHub 拉网页、放 MP3
+ *  net_ext.h —— 本地 MP3 播放扩展（纯热点内网，不连路由器、不拉外网）
  *
- *  三件事都放这一个头文件，因为它们互相依赖：
- *    · 要放 MP3，串口得是 921600（在 .ino 的 Serial1.begin 里设）
- *    · 要连路由器，就得把 WiFi 从纯 AP 改成 AP+STA
- *    · 要从 GitHub 拉网页，必须已经连上路由器（热点模式没有外网）
- *
- *  MP3 走的是"分块 + 逐块 ACK"的流控：
+ *  MP3 走"分块 + 逐块 ACK"的流控：
  *    ESP32 发一块 240 字节 → STM32 写进 VS1053 的 SDI → 回一个 AUDIO_ACK
  *    → ESP32 才发下一块。
  *  921600 下一来一回约 3ms，算下来 60~70KB/s，放 320kbps 的歌都不卡。
@@ -17,14 +12,11 @@
  * ========================================================================== */
 
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
-#include <HTTPClient.h>
 #include <Preferences.h>
 #include <FFat.h>
 
 #define NE_MP3_DIR    "/mp3"
 #define NE_WEB_PATH   "/web/index.html"
-#define NE_WEB_URL    "https://raw.githubusercontent.com/A-Egg-and-A-Box/MIDI_Keyboard/main/ESP32/web/index.html"
 #define NE_CHUNK      240          /* 一个 AUDIO 帧装多少字节码流 */
 
 /* ---------------- 与 STM32 的帧类型（要和 link.h 对齐） ---------------- */
@@ -402,39 +394,6 @@ static String neJsonEsc(const String &s)
     return o;
 }
 
-static void neApiNet(void)
-{
-    String j = "{\"sta\":";
-    j += neSta;
-    j += ",\"ssid\":\"";
-    j += neJsonEsc(neSsid);
-    j += "\",\"ip\":\"";
-    j += (neSta == 2) ? WiFi.localIP().toString() : String("");
-    j += "\",\"ap\":\"";
-    j += WiFi.softAPIP().toString();
-    j += "\",\"rssi\":";
-    j += (neSta == 2) ? WiFi.RSSI() : 0;
-    j += "}";
-    ne_http->sendHeader("Cache-Control", "no-store");
-    ne_http->send(200, "application/json", j);
-}
-
-static void neApiNetSet(void)
-{
-    String s = ne_http->arg("ssid");
-    String p = ne_http->arg("pass");
-
-    if (s.length() > 0) {
-        nePrefs.putString("ssid", s);
-        nePrefs.putString("pass", p);
-        neSsid = s;
-        nePass = p;
-        neStaApply();
-    }
-    ne_http->sendHeader("Cache-Control", "no-store");
-    ne_http->send(200, "application/json", "{\"ok\":1}");
-}
-
 /* ---- MP3 列表 ---- */
 static void neApiMp3List(void)
 {
@@ -599,93 +558,6 @@ static void neApiMp3Up(void)
     ne_http->send(200, "application/json", "{\"ok\":1}");
 }
 
-/* ---- 从 GitHub 拉网页 ---- */
-static void neApiWebPull(void)
-{
-    if (neSta != 2) {
-        ne_http->send(503, "application/json", "{\"ok\":0,\"e\":\"没连上路由器\"}");
-        return;
-    }
-
-    WiFiClientSecure *cli = new WiFiClientSecure();
-    cli->setInsecure();                     /* 只读公开文件，不校验证书，省 40KB */
-    HTTPClient https;
-    https.setTimeout(15000);
-    https.setConnectTimeout(8000);
-
-    int code = 0;
-    String body;
-
-    if (https.begin(*cli, NE_WEB_URL)) {
-        code = https.GET();
-        if (code == HTTP_CODE_OK) {
-            body = https.getString();
-        }
-        https.end();
-    }
-    delete cli;
-
-    /* 拉回来的一律先验货，宁可报错也不能把坏网页写进 FAT。
-       之前只查了"200 + 含 <html"，可是 GitHub 的限流页、403 页也含 <html，
-       一旦写进去，FAT 里那份会盖住内置网页，网页就再也打不开了。
-       真正的 index.html 是 49KB，少于 20KB 的一律当失败。 */
-    if (code != HTTP_CODE_OK) {
-        String j = "{\"ok\":0,\"e\":\"HTTP ";
-        j += code;
-        j += "\"}";
-        ne_http->send(200, "application/json", j);
-        return;
-    }
-
-    if (body.length() < 20000 || body.indexOf("<!DOCTYPE") < 0) {
-        String j = "{\"ok\":0,\"e\":\"内容不像网页(";
-        j += body.length();
-        j += "B)\"}";
-        ne_http->send(200, "application/json", j);
-        return;
-    }
-
-    if (!FFat.exists("/web")) FFat.mkdir("/web");
-    /* 先删再写。FILE_WRITE 本身是截断，但如果上一次留下的是一份
-       拉了一半的文件，残留的字节会跟新内容拼在一起，最后谁也不是。 */
-    if (FFat.exists(NE_WEB_PATH)) FFat.remove(NE_WEB_PATH);
-    File f = FFat.open(NE_WEB_PATH, FILE_WRITE);
-    if (!f) {
-        ne_http->send(200, "application/json", "{\"ok\":0,\"e\":\"写不进 FAT\"}");
-        return;
-    }
-    f.print(body);
-    f.close();
-
-    String j = "{\"ok\":1,\"sz\":";
-    j += body.length();
-    j += "}";
-    ne_http->sendHeader("Cache-Control", "no-store");
-    ne_http->send(200, "application/json", j);
-}
-
-/* 网页存不存在、多大 */
-static void neApiWebInfo(void)
-{
-    uint32_t sz = 0;
-    uint8_t  has = FFat.exists(NE_WEB_PATH) ? 1 : 0;
-
-    if (has) {
-        File f = FFat.open(NE_WEB_PATH, FILE_READ);
-        if (f) { sz = f.size(); f.close(); }
-    }
-
-    String j = "{\"ok\":1,\"has\":";
-    j += has;
-    j += ",\"sz\":";
-    j += sz;
-    j += ",\"url\":\"";
-    j += NE_WEB_URL;
-    j += "\"}";
-    ne_http->sendHeader("Cache-Control", "no-store");
-    ne_http->send(200, "application/json", j);
-}
-
 /* ============================================================================
  *  初始化
  * ========================================================================== */
@@ -700,16 +572,12 @@ static void neBegin(WebServer *h, WebSocketsServer *w)
 
     if (!FFat.exists(NE_MP3_DIR)) FFat.mkdir(NE_MP3_DIR);
 
-    ne_http->on("/api/net",      HTTP_GET,  neApiNet);
-    ne_http->on("/api/net",      HTTP_POST, neApiNetSet);
     ne_http->on("/api/mp3list",  HTTP_GET,  neApiMp3List);
     ne_http->on("/api/mp3pos",   HTTP_GET,  neApiMp3Pos);
     ne_http->on("/api/mp3seek",  HTTP_GET,  neApiMp3Seek);
     ne_http->on("/api/mp3play",  HTTP_POST, neApiMp3Play);
     ne_http->on("/api/mp3ctl",   HTTP_POST, neApiMp3Ctl);
     ne_http->on("/api/mp3del",   HTTP_POST, neApiMp3Del);
-    ne_http->on("/api/webinfo",  HTTP_GET,  neApiWebInfo);
-    ne_http->on("/api/webpull",  HTTP_POST, neApiWebPull);
     ne_http->on("/api/mp3file",  HTTP_GET,  neApiMp3File);
     ne_http->on("/api/mp3up",    HTTP_POST, neApiMp3Up, neUpHandle);
 
