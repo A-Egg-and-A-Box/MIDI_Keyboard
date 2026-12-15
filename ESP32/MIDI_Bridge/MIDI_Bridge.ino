@@ -45,7 +45,7 @@
  *    PSRAM            : OPI PSRAM           ← R8 是 Octal PSRAM，选 QSPI 会崩
  *    USB CDC On Boot  : Enabled             ← 不开的话串口监视器一片空白
  *
- *  分区表建议：16M Flash (3MB APP / 9.9MB FATFS)
+ *  分区表：Custom（工程自带 partitions.csv，1.625MB APP / 13.3MB FATFS）
  *
  *  依赖库（库管理器搜 "arduinoWebSockets"，作者 Markus Sattler）：
  *    arduinoWebSockets  >= 2.4.0

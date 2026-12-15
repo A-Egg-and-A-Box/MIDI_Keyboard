@@ -6,7 +6,7 @@
 #   Flash Size       = 16MB (128Mb)
 #   PSRAM            = OPI PSRAM
 #   USB CDC On Boot  = Enabled
-#   Partition Scheme = 16M Flash (3MB APP/9.9MB FATFS)
+#   Partition Scheme = Custom（用工程里的 partitions.csv：1.625MB APP / 13.3MB FATFS）
 #   USB Mode         = Hardware CDC and JTAG
 
-default_fqbn: esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc
+default_fqbn: esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=custom,USBMode=hwcdc

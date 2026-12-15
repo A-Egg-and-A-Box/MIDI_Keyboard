@@ -7,8 +7,8 @@
  *    "录制/回放"原来是 STM32 自己做的：20ms 定时器记下每个音符，存进
  *    0x08009000 之后那块 6KB Flash，回放时按 tick 吐出来。占掉 24KB Flash
  *    + 6KB RAM，换来的是一首只在板子上存在、换曲子要重录的"录音"。
- *    而这块 ESP32-S3-N16R8 有 16MB Flash + 8MB PSRAM，分区里还给 FAT
- *    留了 9MB —— 放几百首 MIDI 绰绰有余。
+ *    而这块 ESP32-S3-N16R8 有 16MB Flash + 8MB PSRAM，自定义分区给 FAT
+ *    留了 13.3MB（与 MP3 共用）—— 放几百首 MIDI 绰绰有余。
  *
  *  分工：
  *    ESP32 ：存曲库 / 解析 .mid / 按毫秒调度 → 发 NOTE 帧
@@ -815,7 +815,7 @@ static void plBegin(WebServer *h, WebSocketsServer *w)
                       (unsigned)FFat.totalBytes(),
                       (unsigned)(FFat.totalBytes() - FFat.usedBytes()));
     } else {
-        Serial.println("[FS] FAT 分区挂载失败 —— 检查分区方案是不是 3MB APP / 9MB FATFS");
+        Serial.println("[FS] FAT 分区挂载失败 —— 检查分区方案是不是 Custom（工程自带 partitions.csv）");
     }
 
     pl_http->on("/api/list",    HTTP_GET,  plApiList);

@@ -744,7 +744,7 @@ note = 12 * Octave_Index + Major_Index + Major_scale[按第几格]
 #### 怎么工作
 
 ```
-手机 ──POST /api/upload──► ESP32 写 /midi/xxx.mid（FAT，9MB）
+手机 ──POST /api/upload──► ESP32 写 /midi/xxx.mid（FAT，13.3MB，与 MP3 共用）
 手机 ──POST /api/play?n= ─► 解析 → 事件数组（见下）→ 排序
         loop() 里每圈：
           now = millis() - 起点
@@ -956,7 +956,7 @@ GitHub 只当"文件仓库"，网页由 ESP32 自己取、自己发：
 | Flash Size | **16MB (128Mb)** | 只能用 4 MB，分区表对不上 |
 | PSRAM | **OPI PSRAM** | R8 是 Octal PSRAM，选 QSPI 会启动崩溃 |
 | USB CDC On Boot | **Enabled** | 串口监视器一片空白，看不到任何 print |
-| Partition Scheme | **16M Flash (3MB APP/9.9MB FATFS)** | 没有 FAT 分区，曲库挂不上（网页会写"文件系统未挂载"） |
+| Partition Scheme | **Custom（工程自带 partitions.csv，1.625MB APP / 13.3MB FATFS）** | 选成内置 3MB APP/9.9MB FATFS 也能跑，但拿不到扩出来的空间；没有 FAT 分区则曲库挂不上 |
 
 > 这五项已经写进 `sketch.yaml`，用 Arduino IDE 打开这个工程会自动套用，不用手点。
 
@@ -1033,7 +1033,7 @@ $s = [IO.File]::ReadAllText($idx).Replace(
 用 `arduino-cli` + esp32 core 3.3.0 实际编译通过，FQBN：
 
 ```
-esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc
+esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=custom,USBMode=hwcdc
 ```
 
 结果：**0 error，本项目 0 warning**

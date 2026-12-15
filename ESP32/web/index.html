@@ -519,7 +519,7 @@ details li{margin:5px 0}
     <details><summary>卡住了怎么办</summary>
       <ul>
         <li>一直显示「待机」：STM32 没上报，按「握手 HELLO」；还不行查接线和共地。</li>
-        <li>曲库显示「文件系统未挂载」：烧录分区没选 <b>3MB APP / 9MB FATFS</b>。</li>
+        <li>曲库显示「文件系统未挂载」：烧录分区要选 <b>Custom</b>（工程自带 partitions.csv）。</li>
         <li>日志全是 CRC 错：波特率或接线，检查 PB10→GPIO17、PB11←GPIO18 有没有交叉。</li>
         <li>网页打不开：先看串口有没有 <code>[WEB] 请求网页</code>。没有就是手机没连上热点。</li>
       </ul>
