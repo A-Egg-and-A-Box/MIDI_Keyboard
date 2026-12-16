@@ -557,7 +557,7 @@ details li{margin:5px 0}
       <div id="rSub">点开始，先听一段节奏，再照敲出来</div>
       <div class="rbeats" id="rBeats"></div>
     </div>
-    <div class="hint">喇叭先敲一段（第 1 关 2 拍，往后拍数变长、速度变快、出现空拍），听完一拍一拍跟着敲，空拍不要按。任意键都算一下。</div>
+    <div class="hint">喇叭先敲一段节拍，听完照着拍点敲：每拍要落在预定时刻 ±0.5 秒内，按早了或按晚了都算错，空拍不要按。任意键都算一下。</div>
   </div>
 
   <div class="card">
@@ -1158,14 +1158,15 @@ function refreshNp(){
 /* =========================================================================
  *  游戏：节奏模仿 —— 先听后敲；2 拍起步，逐关加长、加快、加空拍
  * ======================================================================= */
-const GR={ run:false, level:1, best:1, streak:0, bpm:72, beatDur:833, grace:1.7,
+const GR={ run:false, level:1, best:1, streak:0, bpm:72, beatDur:833, tol:500,
            beats:[], cur:0, phase:'idle', waitTap:false, waitRest:false,
-           beatTimer:0, timers:[], rhKey:7, diff:'easy' };
-/* 三档难度：最多拍数、速度区间、空拍概率、按键容限（简单最慢最少拍、无空拍） */
+           beatTimer:0, timers:[], rhKey:7, diff:'easy',
+           userStart:0, sched:0 };
+/* 三档难度：最多拍数、速度区间、空拍概率（简单最慢最少拍、无空拍） */
 const GR_DIFF={
-  easy:{max:3, bpmLo:55, bpmHi:75,  rest:0.0,  grace:2.0},
-  mid: {max:6, bpmLo:66, bpmHi:110, rest:0.15, grace:1.5},
-  hard:{max:10,bpmLo:80, bpmHi:150, rest:0.35, grace:1.05}
+  easy:{max:3, bpmLo:55, bpmHi:75,  rest:0.0},
+  mid: {max:6, bpmLo:66, bpmHi:110, rest:0.15},
+  hard:{max:10,bpmLo:80, bpmHi:150, rest:0.35}
 };
 
 function grStart(){
@@ -1193,7 +1194,8 @@ function grNext(){
   const step=Math.round((cfg.bpmHi-cfg.bpmLo)/(cfg.max-1));
   GR.bpm=Math.min(cfg.bpmLo+(GR.level-1)*step,cfg.bpmHi);
   GR.beatDur=60000/GR.bpm;
-  GR.grace=cfg.grace;                                /* 按键容限按档固定，前松后紧 */
+  /* 严格节拍：容限 ±0.5s 封顶；拍快时按拍长 45% 收窄，避免相邻拍窗口叠在一起 */
+  GR.tol=Math.min(500, GR.beatDur*0.45);
   const restP=cfg.rest;
   let beats=null, tries=0;
   while(!beats && tries++<40){
@@ -1233,25 +1235,35 @@ function grUserBeat(){
   if(!GR.run) return;
   if(GR.cur>=GR.beats.length){ grWin(); return; }
   GR.phase='user';
-  const i=GR.cur;
+  if(GR.cur===0) GR.userStart=performance.now()+300;  /* 绝对节拍时间轴：留 300ms 预备，第一拍落在 userStart */
+  const i=GR.cur, now=performance.now();
+  const sched=GR.userStart+i*GR.beatDur;
+  GR.sched=sched;
   grHighlight(i);
   if(GR.beats[i]===1){
     GR.waitTap=true;
-    GR.beatTimer=setTimeout(function(){ if(GR.waitTap){ GR.waitTap=false; grFail(i,'这一拍没敲'); } }, GR.beatDur*GR.grace);
+    const late=Math.max(60, sched+GR.tol-now);
+    GR.beatTimer=setTimeout(function(){ if(GR.waitTap){ GR.waitTap=false; grFail(i,'这一拍按晚了'); } }, late);
   }else{
     GR.waitRest=true;
-    GR.beatTimer=setTimeout(function(){ GR.waitRest=false; grAdvance(); }, GR.beatDur*GR.grace);
+    /* 空拍窗口内敲算错；窗口过后进入下一拍 */
+    GR.beatTimer=setTimeout(function(){ GR.waitRest=false; grAdvance(); }, Math.max(60, sched+GR.tol-now));
   }
 }
 function grAdvance(){ GR.cur++; grUserBeat(); }
 function grTap(){
   if(!GR.run||GR.phase!=='user') return;
+  const now=performance.now(), sched=GR.sched, tol=GR.tol;
   if(GR.waitTap){
+    if(now < sched-tol){ grFail(GR.cur,'这一拍按早了'); return; }
+    if(now > sched+tol) return;                 /* 已晚，交给超时判定 */
     GR.waitTap=false; clearTimeout(GR.beatTimer);
     grMarkCell(GR.cur,'ok'); grAdvance();
   }else if(GR.waitRest){
-    GR.waitRest=false; clearTimeout(GR.beatTimer);
-    grFail(GR.cur,'空拍别敲');
+    if(now>=sched-tol && now<=sched+tol){
+      GR.waitRest=false; clearTimeout(GR.beatTimer);
+      grFail(GR.cur,'空拍别敲');
+    }
   }
 }
 function grWin(){
@@ -1264,6 +1276,7 @@ function grWin(){
 }
 function grFail(i,why){
   GR.phase='over'; GR.waitTap=GR.waitRest=false;
+  clearTimeout(GR.beatTimer);
   GR.streak=0;
   document.getElementById('rStreak').textContent='0';
   grMarkCell(i,'bad');
