@@ -379,32 +379,29 @@ details summary{cursor:pointer;color:var(--ink);font-weight:800;padding:4px 0}
 details ul{margin:8px 0 0 18px;padding:0}
 details li{margin:5px 0}
 
-/* ---------- 开机过渡动画（内嵌带声短片） ---------- */
-.boot-splash{
+/* ---------- 开机动画：抠像笑蛙直接叠加在控制台表层（透明、无边框、无遮罩） ---------- */
+.boot-fx{
   position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:16px;overflow:hidden;
-  background:radial-gradient(760px 520px at 50% 28%, #FFF3B8, var(--milk) 80%);
-  transition:opacity .45s ease;
+  align-items:center;justify-content:center;gap:10px;overflow:hidden;
+  background:transparent;cursor:pointer;transition:opacity .4s ease;
 }
-.boot-splash.hide{opacity:0;pointer-events:none}
-.boot-video{
-  position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
-  animation:bootIn .7s cubic-bezier(.2,.9,.3,1.2) both;
+.boot-fx.hide{opacity:0;pointer-events:none}
+.boot-cv{
+  width:min(60vw,260px);height:auto;aspect-ratio:216/345;display:block;
+  background:transparent;pointer-events:none;
+  filter:drop-shadow(0 12px 20px rgba(26,22,18,.22));
 }
-.boot-tip{position:relative;z-index:1;font-weight:900;font-size:16px;letter-spacing:.5px;color:var(--ink);animation:bootIn .8s .15s cubic-bezier(.2,.9,.3,1.2) both}
-.boot-skip{position:relative;z-index:1;font-size:12px;color:var(--ink-mute);font-weight:600}
-@keyframes bootIn{
-  from{opacity:0;transform:translateY(46px) scale(.82)}
-  to{opacity:1;transform:translateY(0) scale(1)}
-}
+.boot-skip{font-size:12px;color:var(--ink-mute);font-weight:600;pointer-events:none;text-shadow:0 1px 0 rgba(255,252,242,.9)}
+/* 原始短片只作为画面/声音源，不直接显示 */
+.boot-src{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 </style>
 </head>
 <body>
 
-<div id="bootSplash" class="boot-splash">
-  <video id="bootVideo" class="boot-video" autoplay playsinline preload="auto" src="/api/bootvideo"></video>
-  <div class="boot-tip">欢迎来到奶蛙 MIDI 键盘</div>
-  <div class="boot-skip">点按任意处跳过</div>
+<div id="bootFx" class="boot-fx">
+  <canvas id="bootCv" class="boot-cv" width="216" height="345"></canvas>
+  <div class="boot-skip">点按任意处关闭</div>
+  <video id="bootVideo" class="boot-src" autoplay playsinline preload="auto" src="/api/bootvideo"></video>
 </div>
 
 <div class="top"><div class="topin">
@@ -665,28 +662,133 @@ details li{margin:5px 0}
 </div><!-- /wrap -->
 
 <script>
-/* ---------- 开机过渡动画：播完/点按/超时后收起，声音由手机浏览器播放 ---------- */
+/* ---------- 开机动画：逐帧抠出笑蛙叠加到控制台表层（透明、无边框），点按任意处关闭 ---------- */
 (function(){
-  var splash=document.getElementById('bootSplash');
+  var fx=document.getElementById('bootFx');
+  var cv=document.getElementById('bootCv');
   var vid=document.getElementById('bootVideo');
-  var gone=false, unlocked=false;
+  if(!fx||!cv||!vid) return;
+  var W=cv.width, H=cv.height, N=W*H;
+  var dctx=cv.getContext('2d');
+  var sc=document.createElement('canvas'); sc.width=W; sc.height=H;
+  var sctx=sc.getContext('2d',{willReadFrequently:true});
+  /* 原短片 300x648：抠出内容区（去掉上下黑边）并紧贴角色范围裁剪 */
+  var SX=53.7, SY=153.9, SW=215.4, SH=344.8;
+  var lab=new Int32Array(N), bgm=new Uint8Array(N), near=new Uint8Array(N);
+  var cand=new Uint8Array(N), stk=new Int32Array(N), mem=new Int32Array(N), szs=new Int32Array(N+2);
+  var gone=false, lastT=-1;
+
+  function key(){
+    if(gone||vid.readyState<2||!vid.videoWidth) return;
+    sctx.drawImage(vid, SX, SY, SW, SH, 0, 0, W, H);
+    var img=sctx.getImageData(0,0,W,H), d=img.data, i, p, q, x, y;
+    /* 1) 背景候选：近白 或 浅暖灰（地面投影） */
+    for(i=0,p=0;i<N;i++,p+=4){
+      var r=d[p], g=d[p+1], b=d[p+2];
+      var mx=r>g?(r>b?r:b):(g>b?g:b), mn=r<g?(r<b?r:b):(g<b?g:b);
+      cand[i]=((255-mn)<58 || ((mx-mn)<0.27*mx && mn>148)) ? 1 : 0;
+    }
+    /* 2) 候选连通域：贴边 => 背景；封闭的大块中性近白（两腿之间）=> 背景 */
+    lab.fill(0); bgm.fill(0);
+    var id=0;
+    for(i=0;i<N;i++){
+      if(!cand[i]||lab[i]) continue;
+      id++; var sp=0, csz=0, sr=0, sg=0, sb=0, touch=false;
+      lab[i]=id; stk[sp++]=i;
+      while(sp>0){
+        q=stk[--sp]; mem[csz++]=q;
+        x=q%W; y=(q/W)|0; p=q*4;
+        sr+=d[p]; sg+=d[p+1]; sb+=d[p+2];
+        if(x===0||y===0||x===W-1||y===H-1) touch=true;
+        if(x>0 && cand[q-1] && !lab[q-1]){ lab[q-1]=id; stk[sp++]=q-1; }
+        if(x<W-1 && cand[q+1] && !lab[q+1]){ lab[q+1]=id; stk[sp++]=q+1; }
+        if(y>0 && cand[q-W] && !lab[q-W]){ lab[q-W]=id; stk[sp++]=q-W; }
+        if(y<H-1 && cand[q+W] && !lab[q+W]){ lab[q+W]=id; stk[sp++]=q+W; }
+      }
+      var isbg=touch;
+      if(!isbg && csz>=150){
+        var mr=sr/csz, mg=sg/csz, mb=sb/csz;
+        var amx=mr>mg?(mr>mb?mr:mb):(mg>mb?mg:mb), amn=mr<mg?(mr<mb?mr:mb):(mg<mb?mg:mb);
+        if(amn>235 && (amx-amn)<15) isbg=true;
+      }
+      if(isbg){ for(q=0;q<csz;q++) bgm[mem[q]]=1; }
+    }
+    /* 3) 前景连通域：去掉零散小噪点，只留角色本体 */
+    lab.fill(0); id=0; var maxsz=0;
+    for(i=0;i<N;i++){
+      if(bgm[i]||lab[i]) continue;
+      id++; var sp2=0, csz2=0;
+      lab[i]=id; stk[sp2++]=i;
+      while(sp2>0){
+        q=stk[--sp2]; csz2++;
+        x=q%W; y=(q/W)|0;
+        if(x>0 && !bgm[q-1] && !lab[q-1]){ lab[q-1]=id; stk[sp2++]=q-1; }
+        if(x<W-1 && !bgm[q+1] && !lab[q+1]){ lab[q+1]=id; stk[sp2++]=q+1; }
+        if(y>0 && !bgm[q-W] && !lab[q-W]){ lab[q-W]=id; stk[sp2++]=q-W; }
+        if(y<H-1 && !bgm[q+W] && !lab[q+W]){ lab[q+W]=id; stk[sp2++]=q+W; }
+      }
+      szs[id]=csz2; if(csz2>maxsz) maxsz=csz2;
+    }
+    var thr=Math.floor(maxsz*0.05); if(thr<30) thr=30;
+    for(i=0;i<N;i++){ if(!bgm[i] && szs[lab[i]]<thr) bgm[i]=1; }
+    /* 4) 边缘 2px 用柔和透明度过渡，其余不透明；边缘去白底防白边 */
+    near.set(bgm);
+    for(var it=0; it<2; it++){
+      var prev=new Uint8Array(near);
+      for(y=0;y<H;y++){
+        for(x=0;x<W;x++){
+          q=y*W+x; if(near[q]) continue;
+          var hit=false;
+          for(var dy=-1;dy<=1&&!hit;dy++){
+            var yy=y+dy; if(yy<0||yy>=H) continue;
+            for(var dx=-1;dx<=1;dx++){
+              var xx=x+dx; if(xx<0||xx>=W) continue;
+              if(prev[yy*W+xx]){ hit=true; break; }
+            }
+          }
+          if(hit) near[q]=1;
+        }
+      }
+    }
+    for(i=0,p=0;i<N;i++,p+=4){
+      if(bgm[i]){ d[p+3]=0; continue; }
+      var rr=d[p], gg=d[p+1], bb=d[p+2];
+      var mm=rr<gg?(rr<bb?rr:bb):(gg<bb?gg:bb);
+      var a=1;
+      if(near[i]){ a=((255-mm)-40)/110; if(a<0) a=0; else if(a>1) a=1; }
+      if(a<=0){ d[p+3]=0; continue; }
+      if(a<0.96){
+        rr=(rr-(1-a)*250)/a; gg=(gg-(1-a)*250)/a; bb=(bb-(1-a)*250)/a;
+        d[p]=rr<0?0:(rr>255?255:rr); d[p+1]=gg<0?0:(gg>255?255:gg); d[p+2]=bb<0?0:(bb>255?255:bb);
+      }
+      d[p+3]=a*255;
+    }
+    dctx.putImageData(img,0,0);
+  }
+
+  function loop(){
+    if(gone) return;
+    if(vid.currentTime!==lastT){ lastT=vid.currentTime; key(); }
+    requestAnimationFrame(loop);
+  }
   function dismiss(){
-    if(gone||!splash) return; gone=true;
-    splash.classList.add('hide');
-    setTimeout(function(){ splash.style.display='none'; },480);
+    if(gone) return; gone=true;
+    fx.classList.add('hide');
+    try{ vid.pause(); }catch(e){}
+    setTimeout(function(){ fx.style.display='none'; },430);
   }
-  function unlock(){
-    if(!vid) return;
-    vid.muted=false;
-    var p=vid.play();
-    if(p&&p.catch){ p.catch(function(){ /* 仍被浏览器拦截则保持静音，不卡开机 */ }); }
-  }
-  if(vid){
-    vid.addEventListener('ended',dismiss);
-    vid.addEventListener('error',function(){ setTimeout(dismiss,600); });
-    /* 自动播放策略：带声首放可能被拦；首次点按解锁声音，第二次点按跳过 */
-    splash.addEventListener('pointerdown',function(){
-      if(!unlocked){ unlocked=true; unlock(); } else { dismiss(); }
+  fx.addEventListener('pointerdown',dismiss);
+  vid.addEventListener('ended',dismiss);
+  vid.addEventListener('loadeddata',key);
+  vid.addEventListener('error',function(){ setTimeout(dismiss,600); });
+  requestAnimationFrame(loop);
+  /* 优先带声自动播放；被浏览器自动播放策略拦截则静音播放画面，不卡住开机 */
+  var pr=vid.play();
+  if(pr&&pr.catch){
+    pr.catch(function(){
+      vid.muted=true;
+      var p2=vid.play();
+      if(p2&&p2.catch) p2.catch(function(){});
     });
   }
   setTimeout(dismiss,9000);   /* 兜底：视频拉取失败也不卡住开机 */
