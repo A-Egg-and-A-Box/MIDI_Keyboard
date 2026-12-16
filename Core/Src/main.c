@@ -131,6 +131,7 @@ int main(void)
 	  Link_Poll();
 	  VS1053_MIDI_Tick(&hvs1053);    /* 补发被"最短发声时长"挡下的 NoteOff，避免点按没声 */
 	  VS1053_Audio_Pump(&hvs1053);   /* 放 mp3 时按 DREQ 的节奏往外喂，没放就是空转 */
+	  Link_AudioCreditPoll();        /* ring 喂走一些就给 ESP32 通告新额度（没放 mp3 时空转） */
 	  Mode_Play_Loop();
   }
   /* USER CODE END 3 */

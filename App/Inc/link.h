@@ -65,7 +65,7 @@
 #define LINK_T_PANIC         0x0E   /* 所有通道 All Notes Off，无载荷                    */
 #define LINK_T_AUDIO         0x0F   /* ESP32→STM32：一串 MP3 字节（最多 250 个）         */
 #define LINK_T_AUDIO_CTL     0x10   /* ESP32→STM32：0=结束回MIDI 1=开始播MP3            */
-#define LINK_T_AUDIO_ACK     0x11   /* STM32→ESP32：流控应答，1 字节状态                */
+#define LINK_T_AUDIO_ACK     0x11   /* STM32→ESP32：流控，2 字节=可用额度，1 字节 0=ring 满 */
 #define LINK_T_ACK           0x7F   /* 应答：被应答的 TYPE, 结果(0=成功)                  */
 
 /* ---------------- 参数编号（PARAM_SET / PARAM_RPT 里的 ID） ---------------- */
@@ -92,6 +92,20 @@
 #define LINK_UI_F_PAUSED     0x02   /* 播放已暂停                  */
 #define LINK_UI_F_OLED_OFF   0x04   /* OLED 判定离线               */
 
+/* ---------------- MP3 流控（AUDIO_ACK 0x11 / DIAG 0x0C） ----------------
+ * AUDIO_ACK 载荷 2 字节（小端）= STM32 ring 当前还能再收多少字节（已扣安全余量）。
+ * ESP32 记下这个额度，之后每发一块就从额度里扣，扣完就停，等下一帧额度。
+ * 这样发送节奏完全跟着 VS1053 实际消耗走：128k 慢、320k 快、VBR 抖动都能自适应，
+ * 也不会再出现"发太快把 ring 灌满 → NAK → 丢块"的卡顿。
+ * 老固件只会在满时回 1 字节 0（NAK），ESP32 靠 DIAG 能力位识别新旧。
+ *
+ * 余量 2304 的来历：ESP32 的 TX 环 2048B，额度上限 = 4095-2304 = 1791B，
+ * 所以"上一帧额度还没到账时已经在串口里排队的旧数据"最多 2047B；
+ * 任何时刻 ring 占用 ≤ 已用 + 在途(≤2047) + 新额度(≤1791) < 4096，永远不会溢。 */
+#define LINK_DIAG_F_CREDIT   0x01   /* DIAG 第 2 字节：支持按字节额度流控 */
+#define LINK_AUDIO_CRED_SAFE 2304U  /* 额度安全余量（>= ESP32 TX 环 2048） */
+#define LINK_AUDIO_CRED_STEP 256U   /* ring 可用量每涨这么多就重新通告一次 */
+
 /* ---------------- 对外接口 ---------------- */
 
 /* 初始化链路：在 main 的 USER CODE 2 段里、HAL 初始化之后调用一次。
@@ -101,6 +115,11 @@ void Link_Init(void);
 /* 链路任务：主循环里每圈调用一次。
    从 DMA 环形缓冲里捞字节、拼帧、分发命令；顺带做周期性状态上报。 */
 void Link_Poll(void);
+
+/* MP3 额度通告：主循环里每圈、VS1053_Audio_Pump 之后调用。
+   ring 被喂走一些后可用量每涨 LINK_AUDIO_CRED_STEP 字节，就上行一帧 AUDIO_ACK
+   把新额度告诉 ESP32；没在放 MP3 时是空转。 */
+void Link_AudioCreditPoll(void);
 
 /* 上报参数快照，网页端用来同步界面 */
 void Link_SendParamReport(void);

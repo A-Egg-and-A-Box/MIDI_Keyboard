@@ -283,11 +283,14 @@ void VS1053_Audio_Push(const uint8_t *buf, uint16_t len)
 	}
 }
 
-/* 主循环每圈调一次。一次最多喂 8×32=256 字节，
-   DREQ 一低立刻撒手，把时间还给链路和键盘。 */
+/* 主循环每圈调一次。一次最多喂 16×32=512 字节，DREQ 一低立刻撒手。
+   预算原来只有 8 块(256B)：一圈 ~5ms 算下来上限才 50KB/s，320kbps 的歌
+   (40KB/s) 稍一抖动就供不上。提到 16 块后上限翻倍；芯片缓冲满时 DREQ
+   本来就是低的，多出来的预算不会真的花掉时间。 */
+#define AUD_PUMP_BUDGET 16
 void VS1053_Audio_Pump(VS1053_HandleTypeDef *hvs)
 {
-	uint8_t budget = 8;
+	uint8_t budget = AUD_PUMP_BUDGET;
 
 	if (aud_head == aud_tail) return;
 

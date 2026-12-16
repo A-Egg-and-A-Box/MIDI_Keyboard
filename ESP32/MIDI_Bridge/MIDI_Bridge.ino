@@ -157,38 +157,60 @@ static uint8_t  upBuf[UP_BUF_SIZE];
 static size_t   upLen      = 0;
 static uint32_t lastByteTs = 0;
 
-/* --- RX 诊断：用和 STM32 一样的 CRC8 逐帧校验，每秒打印一次实际收到的帧类型。
-   洪泛/串帧时这一行能直接看出是哪种帧在刷，不用猜。 --- */
-#define RX_PUMP_MAX 1024                 /* 每圈最多捞这么多字节，剩下下圈再读，
+/* --- 上行帧扫描：按帧解析（带 CRC8 校验），顺便给 MP3 流控模块喂回调 ---
+   原来字节一到就原样塞进 WebSocket 缓冲，MP3 模块再另写一套镜像解析器抓 ACK；
+   现在统一成这一套，帧完整且校验通过后：
+     · 普通帧       → 原样转发给网页（和以前一模一样）
+     · AUDIO_ACK    → 只交给 neOnStmFrame()（额度/NAK），不进网页缓冲 ——
+                      320kbps 时一秒上百帧额度通告，广播给手机会把 TCP 堵死
+   校验失败的残帧直接丢（网页端本来也解析不了）。 --- */
+#define RX_PUMP_MAX  1024                /* 每圈最多捞这么多字节，剩下下圈再读，
                                             防止 STM32 洪泛把 http/ws 饿死 */
+#define UP_FRAME_MAX (6 + 250 + 1)
+static uint8_t  scBuf[UP_FRAME_MAX];
+static uint16_t scN = 0;
+static uint8_t  scSt = 0, scType = 0, scLen = 0, scIdx = 0, scCrc = 0;
 static uint32_t rxByteWin = 0, rxWinTs = 0;
 static uint16_t rxTypeCnt[256];
-static uint16_t rxFail[256], rxOkAck[256];   /* 0x7F 应答：失败/成功分别记被应答的类型 */
-static uint8_t  scSt = 0, scType = 0, scLen = 0, scIdx = 0, scCrc = 0, scA = 0, scB = 0;
+
+static void uplinkAdd(const uint8_t *p, uint16_t n)
+{
+    if (upLen + n > UP_BUF_SIZE) uplinkFlush();
+    if (upLen + n > UP_BUF_SIZE) return;      /* 防御：flush 后仍放不下就丢这一帧 */
+    memcpy(upBuf + upLen, p, n);
+    upLen += (size_t)n;
+}
 
 static void rxScan(uint8_t b)
 {
     rxByteWin++;
     switch (scSt) {
-    case 0: scSt = (b == 0xA5) ? 1 : 0; break;
-    case 1: scSt = (b == 0x5A) ? 2 : 0; break;
-    case 2: if (b == 0x01) { scCrc = crc8Upd(0, b); scSt = 3; } else scSt = 0; break;
-    case 3: scType = b; scCrc = crc8Upd(scCrc, b); scSt = 4; break;
-    case 4: scCrc = crc8Upd(scCrc, b); scSt = 5; break;              /* SEQ */
+    case 0: if (b == 0xA5) { scBuf[0] = b; scN = 1; scSt = 1; } break;
+    case 1:
+        if (b == 0x5A) { scBuf[scN++] = b; scSt = 2; }
+        else if (b == 0xA5) { scBuf[0] = b; scN = 1; scSt = 1; }
+        else scSt = 0;
+        break;
+    case 2: if (b == 0x01) { scBuf[scN++] = b; scCrc = crc8Upd(0, b); scSt = 3; } else scSt = 0; break;
+    case 3: scType = b; scBuf[scN++] = b; scCrc = crc8Upd(scCrc, b); scSt = 4; break;
+    case 4: scBuf[scN++] = b; scCrc = crc8Upd(scCrc, b); scSt = 5; break;         /* SEQ */
     case 5:
-        scLen = b; scCrc = crc8Upd(scCrc, b);
+        scLen = b; scBuf[scN++] = b; scCrc = crc8Upd(scCrc, b);
         if (scLen > 250) { scSt = 0; break; }
-        scIdx = 0; scA = scB = 0; scSt = (scLen == 0) ? 7 : 6;
+        scIdx = 0; scSt = (scLen == 0) ? 7 : 6;
         break;
     case 6:
-        scCrc = crc8Upd(scCrc, b);
-        if (scIdx == 0) scA = b; else if (scIdx == 1) scB = b;
+        scBuf[scN++] = b; scCrc = crc8Upd(scCrc, b);
         if (++scIdx >= scLen) scSt = 7;
         break;
     case 7:
         if (b == scCrc) {
             rxTypeCnt[scType]++;
-            if (scType == 0x7F) { if (scB) rxFail[scA]++; else rxOkAck[scA]++; }
+            if (scType != 0x11) {             /* AUDIO_ACK 不转发给网页 */
+                scBuf[scN] = b;
+                uplinkAdd(scBuf, (uint16_t)(scN + 1));
+            }
+            neOnStmFrame(scType, scBuf + 6, scLen);
         }
         scSt = 0;
         break;
@@ -213,21 +235,13 @@ static void uartPump(void)
     while (Serial1.available() > 0 && budget-- > 0) {
         int c = Serial1.read();
         if (c < 0) break;
-
-        if (upLen >= UP_BUF_SIZE) uplinkFlush();   /* 溢出保护 */
-
-        upBuf[upLen++] = (uint8_t)c;
         lastByteTs = millis();
-
-        neFeedAck((uint8_t)c);      /* 顺带镜像解析，只为抓 STM32 的流控 ACK */
-        rxScan((uint8_t)c);        /* 诊断：按帧统计 */
+        rxScan((uint8_t)c);
     }
 
-    /* 再判断要不要发出去：攒满了，或者线路已经安静 3ms 了 */
-    if (upLen > 0) {
-        if (upLen >= UP_BUF_SIZE || (uint32_t)(millis() - lastByteTs) >= UP_HOLD_MS) {
-            uplinkFlush();
-        }
+    /* 线路安静 1ms（或缓冲满）就把攒好的帧推给网页 */
+    if (upLen > 0 && (upLen >= UP_BUF_SIZE || (uint32_t)(millis() - lastByteTs) >= UP_HOLD_MS)) {
+        uplinkFlush();
     }
 }
 
@@ -522,17 +536,13 @@ void loop(void)
     /* 每秒打一次上行字节/帧类型统计，洪泛时直接看出是谁在刷 */
     if ((uint32_t)(millis() - rxWinTs) >= 1000) {
         if (rxByteWin > 0) {
-            char line[160];
+            char line[180];
             int n = sprintf(line, "[RX] %lu B/s", (unsigned long)rxByteWin);
             for (int t = 0; t < 256; t++) {
-                if (rxTypeCnt[t]) {
+                if (rxTypeCnt[t] && n < 140) {
                     n += sprintf(line + n, " 0x%02X=%u", t, rxTypeCnt[t]);
-                    rxTypeCnt[t] = 0;
                 }
-            }
-            for (int t = 0; t < 256; t++) {
-                if (rxFail[t]) { n += sprintf(line + n, " FAIL-0x%02X=%u", t, rxFail[t]); rxFail[t] = 0; }
-                if (rxOkAck[t]) { n += sprintf(line + n, " OK-0x%02X=%u", t, rxOkAck[t]); rxOkAck[t] = 0; }
+                rxTypeCnt[t] = 0;
             }
             Serial.println(line);
         }

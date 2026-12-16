@@ -69,6 +69,7 @@ static uint8_t  player_prog_lock = 0;
    切回 0 会重新加载补丁并把参数重新铺一遍。 */
 static uint8_t  audio_mode = 0;
 static uint32_t last_audio_tick = 0;
+static uint16_t audio_adv_ref = 0;     /* 上次通告给 ESP32 的额度参考值，见 Link_AudioCreditPoll */
 
 /* 进/出 MP3 模式都集中在这里，避免多处切换导致补丁状态错乱 */
 static void link_audio_switch(uint8_t on)
@@ -95,6 +96,13 @@ static void link_audio_switch(uint8_t on)
 			MIDI_Set_all(MIDI_Param);        /* 补丁重载后参数是默认值，要重新铺 */
 		}
 	}
+	else if (on && audio_mode)
+	{
+		/* 已经在解码模式又收到 CTL=1（暂停恢复 / 重发）：把残留码流清掉，
+		   ESP32 收到应答后会从新的额度重新开始喂 */
+		VS1053_Audio_Clear();
+	}
+	audio_adv_ref = 0;
 	last_audio_tick = HAL_GetTick();
 }
 
@@ -399,6 +407,7 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 				if (audio_mode)
 				{
 					VS1053_Audio_Clear();
+					audio_adv_ref = 0;
 				}
 			}
 			else
@@ -414,11 +423,9 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 	case LINK_T_AUDIO:
 		/* 一块 MP3 码流：只往 ring 里拷，不在这里碰 VS1053。
 		   真正喂芯片是主循环里的 VS1053_Audio_Pump 按 DREQ 走的。
-		   流控改成"只在装不下时才吭声"：
-		   原来每收一块就回一个 ACK，一秒一百多个小帧，
-		   ESP32 全都要原样广播给网页，手机端 TCP 一堵，
-		   ESP32 的 uart 段就会被 ws.broadcastBIN 拖住（实测 10 秒）。
-		   收下就静默，满了才回 0，上行流量直接降两个数量级。 */
+		   流控改成"额度制"：接收本身不回应答（不然一秒上百个小帧），
+		   由 Link_AudioCreditPoll 在 ring 被喂走、可用量上涨时主动通告额度；
+		   只有意外收到满 ring 时才回 1 字节 0（NAK）兜底。 */
 		if (len > 0)
 		{
 			if (!audio_mode)
@@ -431,7 +438,7 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 			}
 			else
 			{
-				ack[0] = 0;                /* ring 满了，让 ESP32 缓一拍 */
+				ack[0] = 0;                /* ring 满了，兜底让 ESP32 把额度清零 */
 				link_send(LINK_T_AUDIO_ACK, ack, 1);
 			}
 			last_audio_tick = HAL_GetTick();
@@ -620,16 +627,51 @@ void Link_Poll(void)
 }
 
 /**
- * @brief 上报诊断信息（2 字节：OLED 在线 0/1、保留位）
+ * @brief  MP3 字节额度通告（每圈主循环、VS1053_Audio_Pump 之后调用）
+ * @note   额度 = ring 可用字节 - 安全余量。ESP32 每发一块就扣额度，扣完等下一帧。
+ *         这里只在额度（相对上次通告/回落后）涨了 LINK_AUDIO_CRED_STEP 才发，
+ *         所以正常播放时大约每消费 256 字节上行一帧 9 字节的小帧，开销可以忽略。
+ *         被 ESP32 新数据填低时只把参考值拉下来、不发帧，等重新喂走后再通告。
+ */
+void Link_AudioCreditPoll(void)
+{
+	uint16_t free_b, adv;
+	uint8_t buf[2];
+
+	if (!audio_mode)
+	{
+		return;
+	}
+	free_b = VS1053_Audio_Free();
+	adv = (free_b > LINK_AUDIO_CRED_SAFE) ? (uint16_t)(free_b - LINK_AUDIO_CRED_SAFE) : 0;
+
+	if (adv < audio_adv_ref)
+	{
+		audio_adv_ref = adv;               /* 被新数据填低：只更新参考点，不通知 */
+		return;
+	}
+	if (adv < (uint16_t)(audio_adv_ref + LINK_AUDIO_CRED_STEP))
+	{
+		return;                            /* 涨幅还不够，攒一攒再报 */
+	}
+	audio_adv_ref = adv;
+	buf[0] = (uint8_t)(adv & 0xFF);
+	buf[1] = (uint8_t)(adv >> 8);
+	link_send(LINK_T_AUDIO_ACK, buf, 2);
+}
+
+/**
+ * @brief 上报诊断信息（2 字节：OLED 在线 0/1、能力位）
  * @note  屏黑的时候，只要这一帧的 OLED 位是 1，就说明 I2C 通了、芯片答应了，
  *        问题在驱动/数据；是 0 就说明根本没连上，属于硬件（排线/供电/上拉）。
+ *        第 2 字节是能力标记（LINK_DIAG_F_xxx），ESP32 据此选 MP3 流控方式。
  */
 void Link_SendDiag(void)
 {
 	uint8_t buf[2];
 
 	buf[0] = OLED_IsOnline();
-	buf[1] = 0;
+	buf[1] = LINK_DIAG_F_CREDIT;
 
 	link_send(LINK_T_DIAG, buf, 2);
 }
