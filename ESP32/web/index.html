@@ -379,7 +379,7 @@ details summary{cursor:pointer;color:var(--ink);font-weight:800;padding:4px 0}
 details ul{margin:8px 0 0 18px;padding:0}
 details li{margin:5px 0}
 
-/* ---------- 开机动画：透明抠像笑蛙直接叠加在控制台表层（无边框、无遮罩） ---------- */
+/* ---------- 开机动画：预抠像奶蛙帧序列画在 canvas 上（透明无边框、无 video 控件），点按任意处关闭 ---------- */
 .boot-fx{
   position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:10px;overflow:hidden;
@@ -390,14 +390,17 @@ details li{margin:5px 0}
   width:min(60vw,260px);height:auto;aspect-ratio:300/480;display:block;
   background:transparent;pointer-events:none;
   filter:drop-shadow(0 12px 20px rgba(26,22,18,.22));
+  opacity:0;transform:scale(.88);
+  transition:opacity .26s ease,transform .36s cubic-bezier(.2,1.5,.4,1);
 }
+.boot-cv.in{opacity:1;transform:scale(1)}
 .boot-skip{font-size:12px;color:var(--ink-mute);font-weight:600;pointer-events:none;text-shadow:0 1px 0 rgba(255,252,242,.9)}
 </style>
 </head>
 <body>
 
 <div id="bootFx" class="boot-fx">
-  <video id="bootVideo" class="boot-cv" autoplay playsinline preload="auto" src="/api/bootanim"></video>
+  <canvas id="bootCv" class="boot-cv" width="300" height="480"></canvas>
   <div class="boot-skip">点按任意处关闭</div>
 </div>
 
@@ -659,31 +662,69 @@ details li{margin:5px 0}
 </div><!-- /wrap -->
 
 <script>
-/* ---------- 开机动画：透明抠像笑蛙叠加在控制台表层，点按任意处关闭 ---------- */
+/* ---------- 开机动画：预抠像奶蛙帧序列画在 canvas 上（透明、干净、无 video 控件），点按任意处关闭 ---------- */
 (function(){
   var fx=document.getElementById('bootFx');
-  var vid=document.getElementById('bootVideo');
-  if(!fx||!vid) return;
-  var gone=false;
+  var cv=document.getElementById('bootCv');
+  if(!fx||!cv) return;
+  var ctx=cv.getContext('2d');
+  var FW=300,FH=480,COLS=5,ROWS=4,PER=COLS*ROWS,TOTAL=91,FPS=12,NS=5;
+  var sheets=[],done=0,started=false,gone=false,playT=0,cur=-1,au=null;
+
   function dismiss(){
     if(gone) return; gone=true;
     fx.classList.add('hide');
-    try{ vid.pause(); }catch(e){}
-    setTimeout(function(){ fx.style.display='none'; },430);
+    if(au){ try{ au.pause(); }catch(e){} }
+    setTimeout(function(){ fx.style.display='none'; sheets=[]; },430);
   }
+
+  function draw(f){
+    var s=(f/PER)|0, im=sheets[s]; if(!im||!im.ok) return;
+    var k=f-s*PER;
+    ctx.clearRect(0,0,FW,FH);
+    ctx.drawImage(im.el,(k%COLS)*FW,((k/COLS)|0)*FH,FW,FH,0,0,FW,FH);
+  }
+
+  function tick(t){
+    if(gone) return;
+    var f=Math.floor((t-playT)*FPS/1000);
+    if(f>=TOTAL){ dismiss(); return; }
+    if(f!==cur){ cur=f; draw(f); }
+    requestAnimationFrame(tick);
+  }
+
+  function start(){
+    playT=performance.now();
+    requestAnimationFrame(tick);
+    /* 笑声：被浏览器自动播放策略拦截就只放动画，不卡开机 */
+    try{
+      au=new Audio('/api/bootaudio');
+      var ap=au.play();
+      if(ap&&ap.catch) ap.catch(function(){});
+    }catch(e){}
+  }
+
+  function settled(i,ok){
+    if(gone) return;
+    sheets[i].ok=ok; done++;
+    if(i===0&&ok){ draw(0); cv.classList.add('in'); }   /* 第一张一到就先以静止姿态弹出 */
+    if(done<NS) return;
+    for(var j=0;j<NS;j++) if(!sheets[j].ok){ setTimeout(dismiss,700); return; }
+    if(!started){ started=true; start(); }
+  }
+
+  for(var i=0;i<NS;i++){
+    (function(i){
+      var el=new Image(), s={el:el,ok:false};
+      sheets[i]=s;
+      el.onload=function(){ settled(i,true); };
+      el.onerror=function(){ settled(i,false); };
+      el.src='/api/bootimg?i='+i;
+    })(i);
+  }
+
   fx.addEventListener('pointerdown',dismiss);
-  vid.addEventListener('ended',dismiss);
-  vid.addEventListener('error',function(){ setTimeout(dismiss,600); });
-  /* 优先带声自动播放；被浏览器自动播放策略拦截则静音播放画面，不卡住开机 */
-  var pr=vid.play();
-  if(pr&&pr.catch){
-    pr.catch(function(){
-      vid.muted=true;
-      var p2=vid.play();
-      if(p2&&p2.catch) p2.catch(function(){});
-    });
-  }
-  setTimeout(dismiss,9000);   /* 兜底：视频拉取失败也不卡住开机 */
+  setTimeout(dismiss,12000);   /* 兜底：资源拉取失败/超时也不卡住开机 */
 })();
 
 /* =========================================================================

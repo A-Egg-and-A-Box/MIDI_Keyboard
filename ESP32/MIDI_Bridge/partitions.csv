@@ -1,11 +1,13 @@
 # 自定义分区表（替代内置 app3M_fat9M_16MB）
 # 改动思路：原内置表给 app0 / app1 各留 3MB（双 OTA），本项目不做 OTA，
-# app1 从头到尾没用过。这里把 app0 收到 1.625MB（固件仅 1.13MB，留 ~570KB 余量），
-# 空出的 app1 区域全部并入 ffat，MP3 曲库盘从 9.87MB 扩到约 13.3MB。
+# app1 从头到尾没用过。这里把 app0 收到 1.625MB，空出的 app1 区域全部并入
+# ffat，MP3 曲库盘从 9.87MB 扩到约 13.3MB。
+# app0 与 ffat 之间本来还空着 0xF0000（983KB），现在并入 app0：app0 扩到
+# 0x290000（2.5MiB），ffat 起点仍是 0x2A0000、大小不变，曲库盘一个字节不少。
 # 选择方式：arduino-cli fqbn 里 PartitionScheme=custom，构建会自动用本文件。
 # Name,   Type, SubType, Offset,  Size, Flags
 nvs,      data, nvs,     0x9000,  0x5000,
 otadata,  data, ota,     0xe000,  0x2000,
-app0,     app,  ota_0,   0x10000, 0x1A0000,
+app0,     app,  ota_0,   0x10000, 0x290000,
 ffat,     data, fat,     0x2A0000,0xD50000,
 coredump, data, coredump,0xFF0000,0x10000,

@@ -107,7 +107,7 @@ WebSocketsServer ws(WS_PORT);
 /* 曲库与播放器：FAT 分区存 .mid，解析成事件表，按毫秒把 NOTE 帧喂给 STM32。
    以前这套活在 STM32 里（6KB Flash + 20ms 定时器 + 录制向导），现在搬过来了。 */
 #include "midi_player.h"
-#include "boot_video.h"
+#include "boot_anim.h"
 
 /* 联网扩展：连路由器、从 GitHub 拉网页、放 MP3。
    要放在 midi_player.h 之后——它用到了那边声明的 plSendFrame()。 */
@@ -431,10 +431,18 @@ void setup(void)
         http.send(200, "text/html; charset=utf-8", PAGE_HTML);
     });
 
-    /* 开机过渡动画：内嵌 VP9 透明短片，浏览器 <video> 拉取；不占 FFat 曲库盘 */
-    http.on("/api/bootanim", HTTP_GET, []() {
+    /* 开机动画：预抠像奶蛙帧序列（WebP 雪碧图）+ 笑声，全部内嵌固件，不占 FFat 曲库盘。
+       网页用 canvas 画帧，不用 <video>，所以不会出现播放器进度条/黑底。 */
+    http.on("/api/bootimg", HTTP_GET, []() {
+        if (!http.hasArg("i")) { http.send(400, "text/plain", "missing i"); return; }
+        int i = http.arg("i").toInt();
+        if (i < 0 || i >= BOOT_SHEET_N) { http.send(404, "text/plain", "no sheet"); return; }
         http.sendHeader("Cache-Control", "no-store");
-        http.send_P(200, "video/webm", (PGM_P)BOOT_VIDEO, BOOT_VIDEO_LEN);
+        http.send_P(200, "image/webp", (PGM_P)(BOOT_SHEET_DATA + BOOT_SHEET_OFF[i]), BOOT_SHEET_LEN[i]);
+    });
+    http.on("/api/bootaudio", HTTP_GET, []() {
+        http.sendHeader("Cache-Control", "no-store");
+        http.send_P(200, "audio/ogg", (PGM_P)BOOT_AUDIO, BOOT_AUDIO_LEN);
     });
 
     http.on("/api/status", HTTP_GET, []() {
