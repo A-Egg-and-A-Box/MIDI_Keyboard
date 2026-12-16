@@ -1146,10 +1146,10 @@ function refreshNp(){
 const GR={ run:false, level:1, best:1, streak:0, bpm:72, beatDur:833, grace:1.7,
            beats:[], cur:0, phase:'idle', waitTap:false, waitRest:false,
            beatTimer:0, timers:[], rhKey:7, diff:'easy' };
-/* 三档难度：最多拍数、速度区间、空拍概率、按键容限 */
+/* 三档难度：最多拍数、速度区间、空拍概率、按键容限（简单最慢最少拍、无空拍） */
 const GR_DIFF={
-  easy:{max:4, bpmLo:60, bpmHi:90,  rest:0.05, grace:1.8},
-  mid: {max:7, bpmLo:66, bpmHi:120, rest:0.18, grace:1.4},
+  easy:{max:3, bpmLo:55, bpmHi:75,  rest:0.0,  grace:2.0},
+  mid: {max:6, bpmLo:66, bpmHi:110, rest:0.15, grace:1.5},
   hard:{max:10,bpmLo:80, bpmHi:150, rest:0.35, grace:1.05}
 };
 
@@ -1277,14 +1277,14 @@ function grMarkCell(i,cls){
 }
 
 
-/* 听音猜音：喇叭出音，按出来；1 个音起步，逐关加到多个音（和弦） */
+/* 听音猜音：喇叭出音，按出来；简单1音/中等2音/困难3音递增到5音（和弦） */
 const GP={ run:false, level:1, best:1, streak:0, targets:[], done:[],
-           tStart:0, tEnd:0, limit:6000, raf:0, locked:false, diff:'easy' };
-/* 三档难度：最多几个音、限时；关卡在档内继续涨，限时随关再收紧 */
+           tStart:0, tEnd:0, limit:6000, raf:0, locked:false, diff:'easy', phase:'play' };
+/* 三档难度：限时；音数由档位决定（见 gpNext） */
 const GP_DIFF={
-  easy:{max:2,time:6000},
-  mid:{max:3,time:5000},
-  hard:{max:5,time:3500}
+  easy:{time:6000},
+  mid:{time:5500},
+  hard:{time:3500}
 };
 
 /* 可弹的键（noteOf<=127），避开超域 */
@@ -1292,7 +1292,7 @@ function playables(){ const a=[]; for(let i=0;i<15;i++) if(noteOf(i)<=127) a.pus
 
 function gpStart(){
   if(GP.run){ gpStop(); return; }
-  GP.run=true; GP.level=1; GP.best=1; GP.streak=0;
+  GP.run=true; GP.level=1; GP.best=1; GP.streak=0; GP.phase='play';
   document.getElementById('bPitch').textContent='结束';
   document.getElementById('pLevel').textContent='1';
   document.getElementById('pStreak').textContent='0';
@@ -1326,15 +1326,19 @@ function gpPlayChord(){
 function gpNext(){
   if(!GP.run) return;
   const cfg=GP_DIFF[GP.diff];
-  const pool=playables(), n=Math.min(GP.level,cfg.max);
-  const used=[], targets=[];
+  /* 简单固定1音，中等固定2音，困难从3音逐关递增到5音 */
+  let n;
+  if(GP.diff==='easy') n=1;
+  else if(GP.diff==='mid') n=2;
+  else n=Math.min(2+GP.level,5);
+  const pool=playables(), used=[], targets=[];
   while(targets.length<n && used.length<pool.length){
     const k=pool[Math.floor(Math.random()*pool.length)];
     if(used.indexOf(k)>=0) continue;
     used.push(k); targets.push(k);
   }
-  GP.targets=targets; GP.done=[]; GP.locked=false;
-  GP.limit=Math.max(3000, cfg.time-(GP.level-1)*300);
+  GP.targets=targets; GP.done=[]; GP.locked=false; GP.phase='play';
+  GP.limit=cfg.time;
   GP.tStart=performance.now(); GP.tEnd=GP.tStart+GP.limit;
   document.getElementById('pTarget').textContent='?';
   document.getElementById('pSub').textContent='第 '+GP.level+' 关 · 听 '+targets.length+' 个音，按出来';
@@ -1346,7 +1350,7 @@ function gpNext(){
 }
 function gpLoop(ts){
   if(!GP.run){ GP.raf=0; return; }
-  if(!GP.targets.length){ GP.raf=requestAnimationFrame(gpLoop); return; }
+  if(!GP.targets.length || GP.phase==='review'){ GP.raf=requestAnimationFrame(gpLoop); return; }
   const left=GP.tEnd-ts;
   document.getElementById('pTime').style.width=Math.max(0,left/GP.limit*100)+'%';
   if(left<=0 && !GP.locked) gpJudge(-1);
@@ -1369,6 +1373,20 @@ function gpRefMark(ok){
 }
 function gpJudge(idx){
   if(!GP.run||GP.locked) return;
+
+  /* 回顾跟按阶段：不计时，把正确的音一个个按对，作为练习再进下一关 */
+  if(GP.phase==='review'){
+    if(idx>=0 && GP.targets.indexOf(idx)>=0 && GP.done.indexOf(idx)<0){
+      GP.done.push(idx); gpRefMark(true);
+      if(GP.done.length===GP.targets.length){
+        GP.phase='play';
+        document.getElementById('pSub').textContent='✓ 跟按完成，下一关';
+        setTimeout(function(){ if(GP.run) gpNext(); },1200);
+      }
+    }
+    return;
+  }
+
   if(idx>=0 && GP.targets.indexOf(idx)>=0 && GP.done.indexOf(idx)<0){
     GP.done.push(idx); gpRefMark(true);
     if(GP.done.length===GP.targets.length){
@@ -1379,18 +1397,22 @@ function gpJudge(idx){
       document.getElementById('pTarget').textContent=names.join(' + ');
       document.getElementById('pSub').textContent='✓ 全对！';
       bumpFrog(document.querySelector('.fv[data-frog="奶鸡"]'),'fv-jump-once');
-      setTimeout(function(){ if(!GP.run) return; GP.level=Math.min(GP.level+1,GP_DIFF[GP.diff].max); gpNext(); }, 1500);
+      setTimeout(function(){ if(!GP.run) return; GP.level=Math.min(GP.level+1,5); gpNext(); }, 1500);
     }
     return;
   }
+
+  /* 答错/超时：揭晓答案，留无倒计时的回顾期，先重听一遍，再让玩家跟按正确音 */
   GP.locked=true; GP.streak=0;
   document.getElementById('pStreak').textContent='0';
   const names=GP.targets.map(function(i){ return noteName(noteOf(i)); });
   document.getElementById('pTarget').textContent=names.join(' + ');
-  document.getElementById('pSub').textContent=(idx<0?'✗ 超时':'✗ 按错，这关重来');
+  document.getElementById('pSub').textContent=(idx<0?'✗ 超时':'✗ 按错')+'，先听一遍，再跟着按一遍这几个音';
   gpRefMark(false);
   bumpFrog(document.querySelector('.fv[data-frog="奶豆"]'),'fv-wig-once');
-  setTimeout(function(){ if(GP.run) gpNext(); }, 1700);
+  GP.phase='review'; GP.locked=false; GP.done=[];
+  document.getElementById('pTime').style.width='0%';
+  gpPlayChord();
 }
 
 function buildPitchRef(){
