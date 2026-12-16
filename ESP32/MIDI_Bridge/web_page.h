@@ -1199,6 +1199,10 @@ function listenMp3(name){
 
 function upMp3(files){
   if(!files.length) return;
+  /* 立刻拍成普通数组：change 回调紧接着会 this.value='' 清空 input，
+     它的 FileList 是活的，等 fetch 回来再看 files 就已经是空的了（上传会静默没反应） */
+  const arr=[];
+  for(let k=0;k<files.length;k++) arr.push(files[k]);
   let i=0;
   const ui={ bar:document.getElementById('mp3UpBar'),
              fill:document.getElementById('mp3UpFill'),
@@ -1208,11 +1212,11 @@ function upMp3(files){
   /* 竖屏时卡片可能在屏幕外，先滚过去，保证进度条真的能被看到 */
   setTimeout(function(){ try{ ui.bar.scrollIntoView({block:'center',behavior:'smooth'}); }catch(_){} },60);
   const next=function(){
-    if(i>=files.length){ ui.bar.style.display='none'; loadMp3(); return; }
-    const f=files[i++];
+    if(i>=arr.length){ ui.bar.style.display='none'; loadMp3(); return; }
+    const f=arr[i++];
     ui.fill.classList.remove('indet'); ui.fill.style.width='0%';
-    ui.txt.textContent='上传 '+i+'/'+files.length+' · 0%';
-    uploadOne('/api/mp3up',f,ui,i,files.length,function(ok,t){
+    ui.txt.textContent='上传 '+i+'/'+arr.length+' · 0%';
+    uploadOne('/api/mp3up',f,ui,i,arr.length,function(ok,t){
       if(t==='__abort__'){ ui.bar.style.display='none'; loadMp3(); return; }
       /* 板子失败时会给 {"ok":0,"err":"nospace|io|open"}，照实说原因；
          连响应都没有（t 为空）就是连接断了——多半是传太久手机锁屏/切后台了 */
@@ -1226,7 +1230,7 @@ function upMp3(files){
   /* 先问板子还剩多少：一次要传的总大小超过可用容量就别白传了 */
   fetch('/api/mp3list').then(r=>r.json()).then(function(j){
     if(j&&j.ok&&j.free!=null){
-      let need=0; for(let k=0;k<files.length;k++) need+=(files[k].size||0);
+      let need=0; for(let k=0;k<arr.length;k++) need+=(arr[k].size||0);
       if(need>j.free){ ui.bar.style.display='none'; log('er','存不下：要传 '+fmtSize(need)+'，板子只剩 '+fmtSize(j.free)+'（要留 512K 余量）'); return; }
     }
     next();
