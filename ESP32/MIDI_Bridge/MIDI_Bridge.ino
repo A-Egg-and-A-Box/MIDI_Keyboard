@@ -286,6 +286,36 @@ void plSendFrame(uint8_t type, const uint8_t *p, uint8_t n)
  *  5. 下行：WebSocket → UART
  * =========================================================================== */
 
+/* 下行小环：TX 环暂时装不下的帧先排队，下一圈 loop 再发，不再直接丢帧。
+   和弦突发时多个 NoteOn 同时到达，TX 环一满旧逻辑会整帧丢掉，
+   表现就是"下一个音没响"。环满才丢弃余量，不卡死。 */
+#define DLQ_SIZE 512
+static uint8_t dlq[DLQ_SIZE];
+static uint16_t dlqH = 0, dlqT = 0;
+
+static void dlqPush(const uint8_t *p, uint16_t n)
+{
+    for (uint16_t i = 0; i < n; i++) {
+        uint16_t nx = (uint16_t)((dlqT + 1) % DLQ_SIZE);
+        if (nx == dlqH) break;
+        dlq[dlqT] = p[i];
+        dlqT = nx;
+    }
+}
+
+static void dlqPump(void)
+{
+    while (dlqH != dlqT) {
+        uint16_t freew = Serial1.availableForWrite();
+        if (freew == 0) break;
+        uint16_t b = (dlqH < dlqT) ? (uint16_t)(dlqT - dlqH)
+                                   : (uint16_t)(DLQ_SIZE - dlqH);
+        if (b > freew) b = freew;
+        Serial1.write(dlq + dlqH, b);
+        dlqH = (uint16_t)((dlqH + b) % DLQ_SIZE);
+    }
+}
+
 static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t len)
 {
     switch (type) {
@@ -304,11 +334,8 @@ static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t len)
 
     case WStype_BIN:
         /* 核心：原样透传给 STM32，不做任何解释。
-           同样不能盲写：网页一次发来的可能是一串 512 字节的 MIDI 帧，
-           TX 环装不下就会把 ws.loop() 一起拖死。 */
-        if (len > 0 && Serial1.availableForWrite() >= (int)len) {
-            Serial1.write(payload, len);
-        }
+           不盲写：先入下行小环，loop 里 dlqPump 按 TX 环余量发出，丢帧改排队。 */
+        if (len > 0) dlqPush(payload, (uint16_t)len);
         break;
 
     case WStype_TEXT:
@@ -470,6 +497,7 @@ void loop(void)
     ws.loop();
     uint32_t tC = micros();
     uartPump();
+    dlqPump();             /* 把排队的下行帧按 TX 环余量发给 STM32 */
     uint32_t tD = micros();
     playerPump();          /* 曲库播放的时间调度，误差 1~3ms */
     uint32_t tE = micros();

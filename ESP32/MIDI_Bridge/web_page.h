@@ -311,6 +311,10 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 #lastKey{flex:1;min-width:0;font-variant-numeric:tabular-nums;transition:color .15s}
 .score span{font-size:11px;color:var(--ink-mute)}
 .score b{font-size:19px;color:var(--ink)}
+.seg{display:flex;gap:4px;background:var(--card);border:1.5px solid var(--ink);border-radius:999px;padding:3px}
+.seg button{border:0;background:transparent;font:inherit;font-size:12.5px;font-weight:700;color:var(--ink-mute);
+  padding:3px 11px;border-radius:999px;cursor:pointer;transition:.12s}
+.seg button.on{background:var(--frog);color:var(--ink);box-shadow:0 2px 0 var(--ink)}
 /* ---------- 节奏模仿：拍点格 ---------- */
 .rbeats{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:16px}
 .rbeat{width:34px;height:34px;border-radius:10px;border:2px solid var(--ink);background:var(--card);
@@ -543,6 +547,9 @@ details li{margin:5px 0}
         <div><span>连对</span><br><b id="rStreak">0</b></div>
         <div><span>最高关</span><br><b id="rBest">1</b></div>
       </div>
+      <div class="seg" id="grDiff">
+        <button data-d="easy" class="on">简单</button><button data-d="mid">中等</button><button data-d="hard">困难</button>
+      </div>
       <div style="flex:1"></div>
       <button class="btn primary" id="bRhythm">开始</button>
     </div>
@@ -560,6 +567,9 @@ details li{margin:5px 0}
         <div><span>关卡</span><br><b id="pLevel">1</b></div>
         <div><span>连对</span><br><b id="pStreak">0</b></div>
         <div><span>最高关</span><br><b id="pBest">1</b></div>
+      </div>
+      <div class="seg" id="gpDiff">
+        <button data-d="easy" class="on">简单</button><button data-d="mid">中等</button><button data-d="hard">困难</button>
       </div>
       <div style="flex:1"></div>
       <button class="btn ghost" id="bReplay">再听一遍</button>
@@ -1150,7 +1160,13 @@ function refreshNp(){
  * ======================================================================= */
 const GR={ run:false, level:1, best:1, streak:0, bpm:72, beatDur:833, grace:1.7,
            beats:[], cur:0, phase:'idle', waitTap:false, waitRest:false,
-           beatTimer:0, timers:[], rhKey:7 };
+           beatTimer:0, timers:[], rhKey:7, diff:'easy' };
+/* 三档难度：最多拍数、速度区间、空拍概率、按键容限 */
+const GR_DIFF={
+  easy:{max:4, bpmLo:60, bpmHi:90,  rest:0.05, grace:1.8},
+  mid: {max:7, bpmLo:66, bpmHi:120, rest:0.18, grace:1.4},
+  hard:{max:10,bpmLo:80, bpmHi:150, rest:0.35, grace:1.05}
+};
 
 function grStart(){
   if(GR.run){ grStop(); return; }
@@ -1172,12 +1188,13 @@ function grStop(){
 }
 function grNext(){
   if(!GR.run) return;
-  const n=Math.min(GR.level+1,10);                 /* 第1关2拍，最多10拍 */
-  GR.bpm=Math.min(72+(GR.level-1)*8,150);           /* 起步 72BPM，逐关加快到 150 */
+  const cfg=GR_DIFF[GR.diff];
+  const n=Math.min(GR.level+1,cfg.max);              /* 第1关2拍，按档封顶 */
+  const step=Math.round((cfg.bpmHi-cfg.bpmLo)/(cfg.max-1));
+  GR.bpm=Math.min(cfg.bpmLo+(GR.level-1)*step,cfg.bpmHi);
   GR.beatDur=60000/GR.bpm;
-  /* 按键容限随关收窄：低关一拍给 1.7 倍时间，高关回到 1 倍，前松后紧 */
-  GR.grace=Math.max(1.0, 1.7-(GR.level-1)*0.08);
-  const restP=Math.min(0.1+(GR.level-1)*0.06,0.45);
+  GR.grace=cfg.grace;                                /* 按键容限按档固定，前松后紧 */
+  const restP=cfg.rest;
   let beats=null, tries=0;
   while(!beats && tries++<40){
     const b=[];
@@ -1243,7 +1260,7 @@ function grWin(){
   document.getElementById('rStreak').textContent=GR.streak;
   document.getElementById('rSub').textContent='✓ 全对！过关，下一关更长更快';
   bumpFrog(document.querySelector('.fv[data-frog="奶跳蛙"]'),'fv-hop-once');
-  setTimeout(function(){ if(!GR.run) return; GR.level=Math.min(GR.level+1,10); grNext(); },1600);
+  setTimeout(function(){ if(!GR.run) return; GR.level=Math.min(GR.level+1,GR_DIFF[GR.diff].max); grNext(); },1600);
 }
 function grFail(i,why){
   GR.phase='over'; GR.waitTap=GR.waitRest=false;
@@ -1277,7 +1294,13 @@ function grMarkCell(i,cls){
 
 /* 听音猜音：喇叭出音，按出来；1 个音起步，逐关加到多个音（和弦） */
 const GP={ run:false, level:1, best:1, streak:0, targets:[], done:[],
-           tStart:0, tEnd:0, limit:6000, raf:0, locked:false };
+           tStart:0, tEnd:0, limit:6000, raf:0, locked:false, diff:'easy' };
+/* 三档难度：最多几个音、限时；关卡在档内继续涨，限时随关再收紧 */
+const GP_DIFF={
+  easy:{max:2,time:6000},
+  mid:{max:3,time:5000},
+  hard:{max:5,time:3500}
+};
 
 /* 可弹的键（noteOf<=127），避开超域 */
 function playables(){ const a=[]; for(let i=0;i<15;i++) if(noteOf(i)<=127) a.push(i); return a; }
@@ -1305,12 +1328,20 @@ function gpStop(){
 }
 function gpPlayChord(){
   if(!GP.targets.length) return;
-  GP.targets.forEach(function(i){ sendKeyNote(i,100,1); });
-  setTimeout(function(){ GP.targets.forEach(function(i){ sendKeyNote(i,0,0); }); }, 450);
+  /* 和弦逐个错开 35ms 下发，避免多帧同时挤进 UART 环；
+     每个音在 +180ms 再补发一次 NoteOn，丢帧也能被第二次补上，防止个别音哑掉 */
+  GP.targets.forEach(function(i,k){
+    const off=k*35;
+    setTimeout(function(){ sendKeyNote(i,100,1); }, off);
+    setTimeout(function(){ sendKeyNote(i,0,0); }, off+420);
+    setTimeout(function(){ sendKeyNote(i,100,1); }, off+180);
+    setTimeout(function(){ sendKeyNote(i,0,0); }, off+600);
+  });
 }
 function gpNext(){
   if(!GP.run) return;
-  const pool=playables(), n=Math.min(GP.level,5);
+  const cfg=GP_DIFF[GP.diff];
+  const pool=playables(), n=Math.min(GP.level,cfg.max);
   const used=[], targets=[];
   while(targets.length<n && used.length<pool.length){
     const k=pool[Math.floor(Math.random()*pool.length)];
@@ -1318,7 +1349,7 @@ function gpNext(){
     used.push(k); targets.push(k);
   }
   GP.targets=targets; GP.done=[]; GP.locked=false;
-  GP.limit=Math.max(3500, 6000-(GP.level-1)*450);
+  GP.limit=Math.max(3000, cfg.time-(GP.level-1)*300);
   GP.tStart=performance.now(); GP.tEnd=GP.tStart+GP.limit;
   document.getElementById('pTarget').textContent='?';
   document.getElementById('pSub').textContent='第 '+GP.level+' 关 · 听 '+targets.length+' 个音，按出来';
@@ -1363,7 +1394,7 @@ function gpJudge(idx){
       document.getElementById('pTarget').textContent=names.join(' + ');
       document.getElementById('pSub').textContent='✓ 全对！';
       bumpFrog(document.querySelector('.fv[data-frog="奶鸡"]'),'fv-jump-once');
-      setTimeout(function(){ if(!GP.run) return; GP.level=Math.min(GP.level+1,5); gpNext(); }, 1500);
+      setTimeout(function(){ if(!GP.run) return; GP.level=Math.min(GP.level+1,GP_DIFF[GP.diff].max); gpNext(); }, 1500);
     }
     return;
   }
@@ -1554,6 +1585,19 @@ document.getElementById('fileIn').addEventListener('change',function(){
 document.getElementById('bPitch').addEventListener('click',gpStart);
 document.getElementById('bRhythm').addEventListener('click',grStart);
 document.getElementById('bReplay').addEventListener('click',function(){ if(GP.run) gpPlayChord(); });
+
+/* 难度三档选择：切换后下一关生效 */
+function bindSeg(id,set){
+  const box=document.getElementById(id);
+  box.querySelectorAll('button').forEach(function(b){
+    b.addEventListener('click',function(){
+      box.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
+      b.classList.add('on'); set(b.dataset.d);
+    });
+  });
+}
+bindSeg('gpDiff',function(d){ GP.diff=d; });
+bindSeg('grDiff',function(d){ GR.diff=d; });
 document.getElementById('bHello').addEventListener('click',sendHello);
 document.getElementById('bStatus').addEventListener('click',function(){ fetch('/api/status').then(r=>r.json()).then(function(o){ log('sy','WS '+o.ws_clients+' 端 · RSSI '+o.rssi+' · 运行 '+Math.floor(o.uptime_ms/1000)+'s'); }); });
 document.getElementById('bClear').addEventListener('click',clearLog);
