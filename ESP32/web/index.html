@@ -668,8 +668,8 @@ details li{margin:5px 0}
   var cv=document.getElementById('bootCv');
   if(!fx||!cv) return;
   var ctx=cv.getContext('2d');
-  var FW=300,FH=480,COLS=5,ROWS=4,PER=COLS*ROWS,TOTAL=91,FPS=12,NS=5;
-  var sheets=[],done=0,started=false,gone=false,playT=0,cur=-1,au=null;
+  var FW=300,FH=480,COLS=5,ROWS=4,PER=COLS*ROWS,TOTAL=60,FPS=12,NS=3;
+  var sheets=[],gone=false,el=0,last=0,cur=-1,au=null;
 
   function dismiss(){
     if(gone) return; gone=true;
@@ -685,43 +685,44 @@ details li{margin:5px 0}
     ctx.drawImage(im.el,(k%COLS)*FW,((k/COLS)|0)*FH,FW,FH,0,0,FW,FH);
   }
 
+  /* 第一张雪碧图一到就开播，其余两张在播放中按顺序预取；
+     下一帧所在的图还没到就停在当前帧等它，不跳帧、不黑屏 */
   function tick(t){
     if(gone) return;
-    var f=Math.floor((t-playT)*FPS/1000);
+    var dt=t-last; last=t; if(dt>250) dt=250;
+    var f=Math.floor((el+dt)*FPS/1000);
     if(f>=TOTAL){ dismiss(); return; }
-    if(f!==cur){ cur=f; draw(f); }
+    if(sheets[(f/PER)|0]&&sheets[(f/PER)|0].ok){
+      el+=dt;
+      if(f!==cur){ cur=f; draw(f); }
+    }
     requestAnimationFrame(tick);
   }
 
-  function start(){
-    playT=performance.now();
-    requestAnimationFrame(tick);
-    /* 笑声：被浏览器自动播放策略拦截就只放动画，不卡开机 */
-    try{
-      au=new Audio('/api/bootaudio');
-      var ap=au.play();
-      if(ap&&ap.catch) ap.catch(function(){});
-    }catch(e){}
+  function load(i){
+    if(gone||i>=NS) return;
+    var im=new Image(), s={el:im,ok:false};
+    sheets[i]=s;
+    im.onload=function(){
+      if(gone) return;
+      s.ok=true;
+      if(i===0){
+        draw(0); cur=0; el=0; last=performance.now();
+        cv.classList.add('in');
+        requestAnimationFrame(tick);
+        /* 笑声与画面起点对齐（同一时刻起播）；被浏览器自动播放策略拦截就只放动画 */
+        try{
+          au=new Audio('/api/bootaudio');
+          var ap=au.play();
+          if(ap&&ap.catch) ap.catch(function(){});
+        }catch(e){}
+      }
+      load(i+1);
+    };
+    im.onerror=function(){ if(!gone) setTimeout(dismiss,700); };
+    im.src='/api/bootimg?i='+i;
   }
-
-  function settled(i,ok){
-    if(gone) return;
-    sheets[i].ok=ok; done++;
-    if(i===0&&ok){ draw(0); cv.classList.add('in'); }   /* 第一张一到就先以静止姿态弹出 */
-    if(done<NS) return;
-    for(var j=0;j<NS;j++) if(!sheets[j].ok){ setTimeout(dismiss,700); return; }
-    if(!started){ started=true; start(); }
-  }
-
-  for(var i=0;i<NS;i++){
-    (function(i){
-      var el=new Image(), s={el:el,ok:false};
-      sheets[i]=s;
-      el.onload=function(){ settled(i,true); };
-      el.onerror=function(){ settled(i,false); };
-      el.src='/api/bootimg?i='+i;
-    })(i);
-  }
+  load(0);
 
   fx.addEventListener('pointerdown',dismiss);
   setTimeout(dismiss,12000);   /* 兜底：资源拉取失败/超时也不卡住开机 */
@@ -1198,10 +1199,23 @@ function upMp3(files){
     ui.txt.textContent='上传 '+i+'/'+files.length+' · 0%';
     uploadOne('/api/mp3up',f,ui,i,files.length,function(ok,t){
       if(t==='__abort__'){ ui.bar.style.display='none'; loadMp3(); return; }
-      log(ok?'rx':'er',(ok?'已存 ':'失败 ')+f.name); next();
+      /* 板子失败时会给 {"ok":0,"err":"nospace|io|open"}，照实说原因；
+         连响应都没有（t 为空）就是连接断了——多半是传太久手机锁屏/切后台了 */
+      let err='',j=null; try{ j=JSON.parse(t); }catch(_){}
+      if(j&&!j.ok) err = j.err==='nospace' ? '空间不够，装不下' : (j.err==='open' ? '打不开文件' : (j.err==='io' ? '写盘出错' : '上传失败'));
+      if(ok && j && j.ok) log('rx','已存 '+f.name+'（'+fmtSize(j.sz||f.size)+'）');
+      else log('er','失败 '+f.name+(err?'：'+err:'：连接断了（传的时候别锁屏、别切后台）'));
+      next();
     });
   };
-  next();
+  /* 先问板子还剩多少：一次要传的总大小超过可用容量就别白传了 */
+  fetch('/api/mp3list').then(r=>r.json()).then(function(j){
+    if(j&&j.ok&&j.free!=null){
+      let need=0; for(let k=0;k<files.length;k++) need+=(files[k].size||0);
+      if(need>j.free){ ui.bar.style.display='none'; log('er','存不下：要传 '+fmtSize(need)+'，板子只剩 '+fmtSize(j.free)+'（要留 512K 余量）'); return; }
+    }
+    next();
+  }).catch(next);
 }
 
 /* =========================================================================

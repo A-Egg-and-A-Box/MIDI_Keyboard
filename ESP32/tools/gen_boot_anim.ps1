@@ -49,7 +49,7 @@ $audio = [System.IO.File]::ReadAllBytes($audioPath)
 [void]$sb.Append('#define BOOT_ANIM_H' + $nl)
 [void]$sb.Append('#include <stdint.h>' + $nl + $nl)
 [void]$sb.Append('/* generated file, do not edit. source: ESP32/web/boot/ (webp sheets + audio.opus)' + $nl)
-[void]$sb.Append('   5 cols x 4 rows per sheet, 300x480 per frame, 91 frames @12fps, alpha WebP */' + $nl + $nl)
+[void]$sb.Append('   5 cols x 4 rows per sheet, 300x480 per frame, alpha WebP */' + $nl + $nl)
 [void]$sb.Append(('#define BOOT_SHEET_N {0}' + $nl + $nl) -f $sheets.Count)
 
 [void]$sb.Append('static const uint32_t BOOT_SHEET_LEN[' + $sheets.Count + '] = { ' + ($lens -join ',') + ' };' + $nl)

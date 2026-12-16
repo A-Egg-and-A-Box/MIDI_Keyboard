@@ -535,10 +535,42 @@ static void neApiMp3File(void)
     f.close();
 }
 
-static File neUpFile;
-static uint32_t neUpT0 = 0;      /* 上传起始时刻，结束时算实测速率 */
-static uint32_t neUpWritten = 0; /* 已写入字节，用来对照可用容量上限 */
-static uint8_t  neUpOver = 0;    /* 超过可用容量，写完要删掉残文件 */
+/* ---- MP3 上传 ----
+   原来每收到 WebServer 的 1436 字节小块就直接 f_write，而且每块都调一次
+   neFsUsable()（内部要扫 FAT）。10MB 要写 7000 多次、扫 7000 多次 FAT，
+   写盘被拖得很慢，手机那头等不急锁屏/切后台连接一断就"上传失败"。
+   现在：小块先攒进 16KB 缓冲，攒满再整块落盘（正好 4 个 4KB 扇区，顺序写）；
+   可用容量只在开始时算一次，Content-Length 就能先判出装不装得下；
+   结果写进 neApiMp3Up 的 JSON（ok:0 + err），网页能直接看到失败原因；
+   中途失败/中断都会把半截文件删掉。 */
+#define NE_UP_BLK 16384U
+
+static File     neUpFile;
+static uint8_t  neUpBuf[NE_UP_BLK];   /* 攒块缓冲，攒满 NE_UP_BLK 再落盘 */
+static uint32_t neUpBufLen = 0;
+static uint32_t neUpT0 = 0;           /* 上传起始时刻，结束时算实测速率 */
+static uint32_t neUpWritten = 0;      /* 已落盘字节 */
+static uint32_t neUpLimit = 0;        /* 上传开始时算好的可用容量上限 */
+static uint8_t  neUpErr = 0;          /* 0 正常 1 装不下 2 写盘失败 3 文件打不开 */
+static String   neUpName;
+
+static void neUpFlush(void)
+{
+    if (!neUpFile || neUpBufLen == 0) return;
+    size_t w = neUpFile.write(neUpBuf, neUpBufLen);
+    if (w != neUpBufLen && neUpErr == 0) neUpErr = 2;
+    neUpBufLen = 0;
+}
+
+static void neUpDrop(void)             /* 收尾失败：关文件、删残片 */
+{
+    if (neUpFile) neUpFile.close();
+    if (neUpName.length()) {
+        String p = String(NE_MP3_DIR) + "/" + neUpName;
+        FFat.remove(p.c_str());
+    }
+    neUpBufLen = 0;
+}
 
 static void neUpHandle(void)
 {
@@ -548,42 +580,83 @@ static void neUpHandle(void)
         neMp3Stop();                        /* 上传时别放，串口会堵 */
         neUpT0 = millis();
         neUpWritten = 0;
-        neUpOver = 0;
+        neUpBufLen = 0;
+        neUpErr = 0;
+        neUpName = up.filename;
+        /* 文件名只留最后一段，不带路径 */
+        int cut = neUpName.lastIndexOf('/');
+        int cut2 = neUpName.lastIndexOf('\\');
+        if (cut2 > cut) cut = cut2;
+        if (cut >= 0) neUpName = neUpName.substring(cut + 1);
+        if (neUpName.length() == 0) { neUpErr = 3; return; }
+
+        neUpLimit = neFsUsable();
+        /* 整个请求体 = 文件 + 二百来字节 multipart 头。Content-Length 对得上就先判装不装得下，
+           装不下直接不收，省得白写 10MB 再删 */
+        int cl = ne_http->clientContentLength();
+        if (cl > 0 && (uint32_t)cl > neUpLimit + 512u) { neUpErr = 1; return; }
+
         if (!FFat.exists(NE_MP3_DIR)) FFat.mkdir(NE_MP3_DIR);
-        String p = String(NE_MP3_DIR) + "/" + up.filename;
+        String p = String(NE_MP3_DIR) + "/" + neUpName;
         neUpFile = FFat.open(p.c_str(), FILE_WRITE);
+        if (!neUpFile) neUpErr = 3;
     } else if (up.status == UPLOAD_FILE_WRITE) {
-        /* 超过可用容量就不再写，残文件在 END 里删掉 */
-        if (neUpFile && neUpWritten < neFsUsable()) {
-            neUpFile.write(up.buf, up.currentSize);
-            neUpWritten += up.currentSize;
-        } else {
-            neUpOver = 1;
+        if (neUpErr) return;                /* 已经判死刑了，后面的块直接丢 */
+        uint32_t n = up.currentSize;
+        if (neUpWritten + neUpBufLen + n > neUpLimit) { neUpErr = 1; return; }
+        const uint8_t *src = up.buf;
+        while (n > 0) {
+            uint32_t room = NE_UP_BLK - neUpBufLen;
+            uint32_t take = (n < room) ? n : room;
+            memcpy(neUpBuf + neUpBufLen, src, take);
+            neUpBufLen += take;
+            src += take;
+            n   -= take;
+            if (neUpBufLen == NE_UP_BLK) {
+                neUpFlush();
+                neUpWritten += NE_UP_BLK;
+                if (neUpErr) return;
+            }
         }
     } else if (up.status == UPLOAD_FILE_END) {
+        if (neUpErr == 0) {
+            uint32_t rest = neUpBufLen;
+            neUpFlush();
+            neUpWritten += rest;
+        }
         if (neUpFile) neUpFile.close();
-        if (neUpOver) {
-            String p = String(NE_MP3_DIR) + "/" + up.filename;
-            FFat.remove(p.c_str());
-            Serial.printf("[UP] 超出可用容量，已删除《%s》\n", up.filename);
+        if (neUpErr) {
+            neUpDrop();
+            Serial.printf("[UP] 失败(%u) 已删除《%s》\n", (unsigned)neUpErr, neUpName.c_str());
+            return;
         }
         uint32_t ms = millis() - neUpT0;
         if (ms == 0) ms = 1;
         /* 实测速率：判断上传慢到底卡在 FAT 写入还是 WiFi */
         Serial.printf("[UP] mp3 %u B / %u ms = %u KB/s\n",
-                      (unsigned)up.totalSize, (unsigned)ms,
-                      (unsigned)((up.totalSize / 1024u) * 1000u / ms));
+                      (unsigned)neUpWritten, (unsigned)ms,
+                      (unsigned)((neUpWritten / 1024u) * 1000u / ms));
     } else if (up.status == UPLOAD_FILE_ABORTED) {
         /* 手机取消/断线时只会走这里，不会走 END。
-           漏掉这一支的话文件句柄一直挂着，后面再开文件就可能失败。 */
-        if (neUpFile) neUpFile.close();
+           漏掉这一支的话文件句柄一直挂着、半截文件还会留在盘里。 */
+        neUpDrop();
+        Serial.printf("[UP] 中断，已删除残片《%s》\n", neUpName.c_str());
     }
 }
 
 static void neApiMp3Up(void)
 {
+    String j = "{\"ok\":";
+    if (neUpErr == 0) {
+        j += "1,\"sz\":"; j += neUpWritten;
+    } else {
+        j += "0,\"err\":\"";
+        j += (neUpErr == 1) ? "nospace" : ((neUpErr == 3) ? "open" : "io");
+        j += "\"";
+    }
+    j += "}";
     ne_http->sendHeader("Cache-Control", "no-store");
-    ne_http->send(200, "application/json", "{\"ok\":1}");
+    ne_http->send(200, "application/json", j);
 }
 
 /* ============================================================================
