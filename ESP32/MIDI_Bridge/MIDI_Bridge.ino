@@ -431,10 +431,10 @@ void setup(void)
         http.send(200, "text/html; charset=utf-8", PAGE_HTML);
     });
 
-    /* 开机过渡动画：内嵌无声短片，浏览器 <video> 拉取；不占 FFat 曲库盘 */
-    http.on("/api/bootvideo", HTTP_GET, []() {
+    /* 开机过渡动画：内嵌 VP9 透明短片，浏览器 <video> 拉取；不占 FFat 曲库盘 */
+    http.on("/api/bootanim", HTTP_GET, []() {
         http.sendHeader("Cache-Control", "no-store");
-        http.send_P(200, "video/mp4", (PGM_P)BOOT_VIDEO, BOOT_VIDEO_LEN);
+        http.send_P(200, "video/webm", (PGM_P)BOOT_VIDEO, BOOT_VIDEO_LEN);
     });
 
     http.on("/api/status", HTTP_GET, []() {
