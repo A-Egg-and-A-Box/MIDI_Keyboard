@@ -91,6 +91,9 @@ static uint8_t  livePend[16];     /* 通道 0 待补发 NoteOff 的音 */
 
 void VS1053_MIDI_NoteOn(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t note, uint8_t velocity){
 	uint8_t b=(note>>3), m=(uint8_t)(1<<(note&7));
+	/* MIDI 规范里 NoteOn 的力度 0 等于 NoteOff：力度滑块拉到 0 时会变成“按了没声”，
+	   但按键反馈（OLED/网页）照常走，看起来像硬件失灵。这里给个最小底，不再归零。 */
+	if (velocity==0) velocity=1;
 	if (noteMap[channel][b] & m){
 		VS1053_MIDI_WriteData(hvs, (0x80 | channel), note, 0);   /* 旧音先收掉，强制重新触发 */
 	}

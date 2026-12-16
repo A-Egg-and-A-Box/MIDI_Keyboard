@@ -872,7 +872,7 @@ function connect(){
 function send(bytes){ if(!wsReady){ log('er','还没连上，发送被丢弃'); return false; } ws.send(bytes); return true; }
 function sendHello(){ if(send(build(0x0B,[]))) log('tx','HELLO'); }
 function sendParam(id,v){ if(send(build(0x03,[id,v]))) log('tx','PARAM_SET #'+id+'='+v); }
-function sendKeyNote(idx,vel,on){ send(build(0x07,[idx,pExp,on?1:0])); }
+function sendKeyNote(idx,vel,on){ send(build(0x07,[idx,vel,on?1:0])); }
 
 /* 通用上传：XMLHttpRequest 才能拿 onprogress 进度，fetch 拿不到；
    curXhr 供“取消”按钮 abort，后端收到 ABORTED 会自己删掉半截文件。
@@ -1133,7 +1133,7 @@ function refreshNp(){
 /* =========================================================================
  *  游戏：节奏模仿 —— 先听后敲；2 拍起步，逐关加长、加快、加空拍
  * ======================================================================= */
-const GR={ run:false, level:1, best:1, streak:0, bpm:88, beatDur:680,
+const GR={ run:false, level:1, best:1, streak:0, bpm:72, beatDur:833, grace:1.7,
            beats:[], cur:0, phase:'idle', waitTap:false, waitRest:false,
            beatTimer:0, timers:[], rhKey:7 };
 
@@ -1158,8 +1158,10 @@ function grStop(){
 function grNext(){
   if(!GR.run) return;
   const n=Math.min(GR.level+1,10);                 /* 第1关2拍，最多10拍 */
-  GR.bpm=Math.min(88+(GR.level-1)*8,150);
+  GR.bpm=Math.min(72+(GR.level-1)*8,150);           /* 起步 72BPM，逐关加快到 150 */
   GR.beatDur=60000/GR.bpm;
+  /* 按键容限随关收窄：低关一拍给 1.7 倍时间，高关回到 1 倍，前松后紧 */
+  GR.grace=Math.max(1.0, 1.7-(GR.level-1)*0.08);
   const restP=Math.min(0.1+(GR.level-1)*0.06,0.45);
   let beats=null, tries=0;
   while(!beats && tries++<40){
@@ -1175,7 +1177,7 @@ function grNext(){
   const pool=playables(), m=Math.floor(pool.length/2);
   GR.rhKey=pool[m]!==undefined?pool[m]:7;
   document.getElementById('rLevel').textContent=GR.level;
-  document.getElementById('rSub').textContent='听节奏…';
+  document.getElementById('rSub').textContent='听节奏…（'+GR.bpm+' BPM，'+GR.beats.length+' 拍）';
   grDraw(GR.beats);
   grPlay();
 }
@@ -1203,10 +1205,10 @@ function grUserBeat(){
   grHighlight(i);
   if(GR.beats[i]===1){
     GR.waitTap=true;
-    GR.beatTimer=setTimeout(function(){ if(GR.waitTap){ GR.waitTap=false; grFail(i,'这一拍没敲'); } }, GR.beatDur);
+    GR.beatTimer=setTimeout(function(){ if(GR.waitTap){ GR.waitTap=false; grFail(i,'这一拍没敲'); } }, GR.beatDur*GR.grace);
   }else{
     GR.waitRest=true;
-    GR.beatTimer=setTimeout(function(){ GR.waitRest=false; grAdvance(); }, GR.beatDur);
+    GR.beatTimer=setTimeout(function(){ GR.waitRest=false; grAdvance(); }, GR.beatDur*GR.grace);
   }
 }
 function grAdvance(){ GR.cur++; grUserBeat(); }
