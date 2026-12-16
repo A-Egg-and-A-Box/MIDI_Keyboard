@@ -379,22 +379,20 @@ details summary{cursor:pointer;color:var(--ink);font-weight:800;padding:4px 0}
 details ul{margin:8px 0 0 18px;padding:0}
 details li{margin:5px 0}
 
-/* ---------- 开机过渡动画（内嵌无声短片） ---------- */
+/* ---------- 开机过渡动画（内嵌带声短片） ---------- */
 .boot-splash{
   position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:16px;
+  align-items:center;justify-content:center;gap:16px;overflow:hidden;
   background:radial-gradient(760px 520px at 50% 28%, #FFF3B8, var(--milk) 80%);
   transition:opacity .45s ease;
 }
 .boot-splash.hide{opacity:0;pointer-events:none}
 .boot-video{
-  width:min(56vw,240px);aspect-ratio:300/648;border-radius:24px;
-  border:2.5px solid var(--ink);background:#fff;object-fit:cover;
-  box-shadow:0 14px 34px rgba(26,22,18,.18);
+  position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
   animation:bootIn .7s cubic-bezier(.2,.9,.3,1.2) both;
 }
-.boot-tip{font-weight:900;font-size:16px;letter-spacing:.5px;color:var(--ink);animation:bootIn .8s .15s cubic-bezier(.2,.9,.3,1.2) both}
-.boot-skip{font-size:12px;color:var(--ink-mute);font-weight:600}
+.boot-tip{position:relative;z-index:1;font-weight:900;font-size:16px;letter-spacing:.5px;color:var(--ink);animation:bootIn .8s .15s cubic-bezier(.2,.9,.3,1.2) both}
+.boot-skip{position:relative;z-index:1;font-size:12px;color:var(--ink-mute);font-weight:600}
 @keyframes bootIn{
   from{opacity:0;transform:translateY(46px) scale(.82)}
   to{opacity:1;transform:translateY(0) scale(1)}
@@ -404,7 +402,7 @@ details li{margin:5px 0}
 <body>
 
 <div id="bootSplash" class="boot-splash">
-  <video id="bootVideo" class="boot-video" autoplay muted playsinline preload="auto" src="/api/bootvideo"></video>
+  <video id="bootVideo" class="boot-video" autoplay playsinline preload="auto" src="/api/bootvideo"></video>
   <div class="boot-tip">欢迎来到奶蛙 MIDI 键盘</div>
   <div class="boot-skip">点按任意处跳过</div>
 </div>
@@ -667,21 +665,30 @@ details li{margin:5px 0}
 </div><!-- /wrap -->
 
 <script>
-/* ---------- 开机过渡动画：播完/点按/超时后收起，不发声 ---------- */
+/* ---------- 开机过渡动画：播完/点按/超时后收起，声音由手机浏览器播放 ---------- */
 (function(){
   var splash=document.getElementById('bootSplash');
   var vid=document.getElementById('bootVideo');
-  var gone=false;
+  var gone=false, unlocked=false;
   function dismiss(){
     if(gone||!splash) return; gone=true;
     splash.classList.add('hide');
     setTimeout(function(){ splash.style.display='none'; },480);
   }
+  function unlock(){
+    if(!vid) return;
+    vid.muted=false;
+    var p=vid.play();
+    if(p&&p.catch){ p.catch(function(){ /* 仍被浏览器拦截则保持静音，不卡开机 */ }); }
+  }
   if(vid){
     vid.addEventListener('ended',dismiss);
     vid.addEventListener('error',function(){ setTimeout(dismiss,600); });
+    /* 自动播放策略：带声首放可能被拦；首次点按解锁声音，第二次点按跳过 */
+    splash.addEventListener('pointerdown',function(){
+      if(!unlocked){ unlocked=true; unlock(); } else { dismiss(); }
+    });
   }
-  splash.addEventListener('click',dismiss);
   setTimeout(dismiss,9000);   /* 兜底：视频拉取失败也不卡住开机 */
 })();
 
