@@ -311,15 +311,16 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 #lastKey{flex:1;min-width:0;font-variant-numeric:tabular-nums;transition:color .15s}
 .score span{font-size:11px;color:var(--ink-mute)}
 .score b{font-size:19px;color:var(--ink)}
-#tilesWrap{position:relative;border-radius:16px;overflow:hidden;background:var(--milk);border:2px solid var(--ink)}
-#tilesCv{display:block;width:100%;touch-action:none}
-.tilesover{
-  position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;
-  background:rgba(255,252,242,.9);backdrop-filter:blur(2px);font-size:13px;color:var(--ink-soft);line-height:1.8;
-}
-.tilesover b{display:block;font-size:17px;color:var(--ink);margin-bottom:6px}
-.tiles-in{display:flex;flex-direction:column;align-items:center}
-.tiles-in .fv{height:58px;width:auto;margin-bottom:4px}
+/* ---------- 节奏模仿：拍点格 ---------- */
+.rbeats{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.rbeat{width:34px;height:34px;border-radius:10px;border:2px solid var(--ink);background:var(--card);
+  display:grid;place-items:center;font-size:13px;font-weight:800;color:var(--ink-mute);transition:.12s}
+.rbeat.rest{border-style:dashed}
+.rbeat.on{background:var(--frog);color:var(--ink);transform:scale(1.12)}
+.rbeat.ok{background:#E9F6E4;color:#2F7D43;border-color:#2F7D43}
+.rbeat.bad{background:#FBDDDD;color:#D93A3A;border-color:#D93A3A}
+.prcell.got{background:var(--frog-soft)}
+.prcell.ans{background:var(--frog);color:var(--ink)}
 .pitch{
   position:relative;
   display:grid;place-items:center;text-align:center;padding:22px 10px;
@@ -345,8 +346,6 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 }
 .prcell b{display:block;font-size:12px;color:var(--ink);font-weight:800}
 .prcell s{display:block;font-size:10.5px;color:var(--ink-mute);text-decoration:none;margin-top:1px}
-.prcell.tgt{border-color:var(--ink);background:var(--frog)}
-.prcell.tgt b{color:var(--ink)}
 .prcell.dead{opacity:.35}
 
 /* 乐器页：搜索框 + 128 音色格子 */
@@ -537,54 +536,47 @@ details li{margin:5px 0}
   </div>
 
   <div class="card">
-    <h2>钢琴块<em>键盘 / 触屏都能玩</em></h2>
+    <h2>节奏模仿<em>从 2 拍到越来越长、越来越快</em><img class="fv fv-h2 fv-hop" data-frog="奶跳蛙" alt=""></h2>
     <div class="gamebar">
       <div class="score">
-        <div><span>得分</span><br><b id="tScore">0</b></div>
-        <div><span>连击</span><br><b id="tCombo">0</b></div>
-        <div><span>最高</span><br><b id="tBest">0</b></div>
+        <div><span>关卡</span><br><b id="rLevel">1</b></div>
+        <div><span>连对</span><br><b id="rStreak">0</b></div>
+        <div><span>最高关</span><br><b id="rBest">1</b></div>
       </div>
       <div style="flex:1"></div>
-      <button class="btn primary" id="bTiles">开始</button>
+      <button class="btn primary" id="bRhythm">开始</button>
     </div>
-    <div id="tilesWrap">
-      <canvas id="tilesCv" height="420"></canvas>
-      <div class="tilesover" id="tilesOver">
-        <div class="tiles-in">
-        <img class="fv fv-hop" data-frog="奶跳蛙" alt="">
-        <div><b>五列落下，到底线按下去</b>
-        按板上键盘任意一行的同一列都算命中<br>网页琴键、板载键都行</div>
-        </div>
-      </div>
+    <div class="pitch">
+      <div id="rSub">点开始，先听一段节奏，再照敲出来</div>
+      <div class="rbeats" id="rBeats"></div>
     </div>
-    <div class="hint">规则：方块中心进入判定线附近按对应列 +1 分，漏掉断连击。
-      列号 = 键盘格号对 5 取余，所以第 1/6/11 格都是第 1 列。</div>
+    <div class="hint">喇叭先敲一段（第 1 关 2 拍，往后拍数变长、速度变快、出现空拍），听完一拍一拍跟着敲，空拍不要按。任意键都算一下。</div>
   </div>
 
   <div class="card">
-    <h2>音高反应<em>+10 通关 / -5 失败</em><img class="fv fv-h2 fv-peck" data-frog="奶鸡" alt=""></h2>
+    <h2>听音猜音<em>从 1 个音到一整串和弦</em><img class="fv fv-h2 fv-peck" data-frog="奶鸡" alt=""></h2>
     <div class="gamebar">
       <div class="score">
-        <div><span>得分</span><br><b id="pScore">0</b></div>
+        <div><span>关卡</span><br><b id="pLevel">1</b></div>
         <div><span>连对</span><br><b id="pStreak">0</b></div>
-        <div><span>最高</span><br><b id="pBest">0</b></div>
+        <div><span>最高关</span><br><b id="pBest">1</b></div>
       </div>
       <div style="flex:1"></div>
+      <button class="btn ghost" id="bReplay">再听一遍</button>
       <button class="btn primary" id="bPitch">开始</button>
     </div>
     <div class="pitch">
       <div id="pTarget">—</div>
-      <div id="pSub">点开始，屏上出一个音，3 秒内按对就得分</div>
+      <div id="pSub">点开始，喇叭出音，你按出听到的音</div>
       <div class="tline"><i id="pTime"></i></div>
-      <div class="goalbar"><span>目标 +10</span><span>失败 -5</span></div>
+      <div class="goalbar"><span id="pHintL">1 个音</span><span>限时内按全</span></div>
       <img class="fv fv-look" data-frog="奶豆" alt="">
     </div>
     <div class="pitchref">
-      <div class="prhead">按键 ⇄ 音高对照<em id="prHint">和目标音对照着找</em></div>
+      <div class="prhead">按键 ⇄ 音高对照<em>点格子可以先试听</em></div>
       <div class="prgrid" id="pRef"></div>
     </div>
-    <div class="hint">音名按当前八度/大调算，和板上同一格永远是同一个音。
-      按错或超时都 -1。想换难度就调八度和音量以外的参数。</div>
+    <div class="hint">喇叭先响几个音（第 1 关 1 个，往后越来越多，到 5 个和弦），听完把听到的音按出来；按错或超时本关重来。下面格子可以点来试听。</div>
   </div>
 
 </div>
@@ -729,7 +721,6 @@ document.querySelectorAll('.tabs button').forEach(function(b){
     b.classList.add('on');
     document.querySelectorAll('.pane').forEach(function(p){p.classList.remove('on')});
     document.getElementById('pane-'+b.dataset.tab).classList.add('on');
-    if(b.dataset.tab==='game'){ resizeTiles(); }
   });
 });
 
@@ -1153,144 +1144,237 @@ function refreshNp(){
   });
 }
 
-/* =========================================================================
- *  游戏 1：钢琴块
- * ======================================================================= */
-const GT={ run:false, cv:null, ctx:null, W:0,H:0, laneW:0, judgeY:0,
-           notes:[], nextSpawn:0, gap:850, speed:160, score:0, combo:0, best:0,
-           last:0, raf:0, held:[false,false,false,false,false] };
-
-function resizeTiles(){
-  const cv=document.getElementById('tilesCv');
-  if(!cv) return;
-  const wrap=cv.parentElement;
-  const w=wrap.clientWidth || 320;
-  const dpr=Math.min(window.devicePixelRatio||1,2);
-  GT.W=w; GT.H=420;
-  cv.width=Math.round(w*dpr); cv.height=Math.round(420*dpr);
-  cv.style.height='420px';
-  const ctx=cv.getContext('2d');
-  ctx.setTransform(dpr,0,0,dpr,0,0);
-  GT.cv=cv; GT.ctx=ctx;
-  GT.laneW=w/5; GT.judgeY=GT.H-72;
-  if(!GT.run) drawTiles();
-}
-
-function tilesStart(){
-  const over=document.getElementById('tilesOver');
-  if(GT.run){ GT.run=false; document.getElementById('bTiles').textContent='开始'; over.style.display='grid'; return; }
-  resizeTiles();
-  GT.run=true; GT.notes=[]; GT.score=0; GT.combo=0;
-  GT.nextSpawn=performance.now()+420; GT.last=performance.now();
-  over.style.display='none';
-  document.getElementById('bTiles').textContent='结束';
-  document.getElementById('tScore').textContent='0';
-  document.getElementById('tCombo').textContent='0';
-  GT.raf=requestAnimationFrame(tilesLoop);
-  log('sy','钢琴块开始');
-}
-
-function tilesLoop(ts){
-  if(!GT.run) return;
-  const dt=Math.min(60,ts-GT.last)/1000; GT.last=ts;
-
-  if(ts>=GT.nextSpawn){
-    GT.notes.push({col:Math.floor(Math.random()*5), y:-40, hit:false});
-    GT.nextSpawn=ts+GT.gap;
-    if(GT.gap>460) GT.gap-=6;                 /* 越玩越密 */
-  }
-
-  for(let i=GT.notes.length-1;i>=0;i--){
-    const n=GT.notes[i];
-    n.y+=GT.speed*dt;
-    if(!n.hit && n.y>GT.judgeY+70){ GT.notes.splice(i,1); GT.combo=0; document.getElementById('tCombo').textContent='0'; }
-  }
-
-  drawTiles();
-  document.getElementById('tScore').textContent=GT.score;
-  document.getElementById('tCombo').textContent=GT.combo;
-  GT.raf=requestAnimationFrame(tilesLoop);
-}
-
-function drawTiles(){
-  const ctx=GT.ctx; if(!ctx) return;
-  ctx.clearRect(0,0,GT.W,GT.H);
-
-  /* 列分隔 */
-  for(let c=1;c<5;c++){
-    ctx.fillStyle='rgba(26,22,18,.08)';
-    ctx.fillRect(c*GT.laneW-0.5,0,1,GT.H);
-  }
-  /* 判定线 */
-  ctx.fillStyle='rgba(26,22,18,.18)';
-  ctx.fillRect(0,GT.judgeY-2,GT.W,4);
-  ctx.fillStyle='rgba(26,22,18,.55)';
-  ctx.fillRect(0,GT.judgeY-1,GT.W,2);
-  /* 按下的列高亮 */
-  for(let c=0;c<5;c++) if(GT.held[c]){
-    ctx.fillStyle='rgba(255,216,61,.40)';
-    ctx.fillRect(c*GT.laneW,GT.judgeY-90,GT.laneW,96);
-  }
-  /* 方块：平时奶蛙黄，快到底线变眼圈绿 */
-  for(const n of GT.notes){
-    if(n.hit) continue;
-    const x=n.col*GT.laneW+6, w=GT.laneW-12, h=34;
-    const near=Math.abs(n.y-GT.judgeY)<60;
-    const g=ctx.createLinearGradient(0,n.y,0,n.y+h);
-    if(near){ g.addColorStop(0,'#A6E38F'); g.addColorStop(1,'#6FBF5E'); }
-    else { g.addColorStop(0,'#FFE573'); g.addColorStop(1,'#F5C518'); }
-    ctx.fillStyle=g;
-    ctx.beginPath(); ctx.roundRect?ctx.roundRect(x,n.y,w,h,9):ctx.rect(x,n.y,w,h); ctx.fill();
-    ctx.strokeStyle=near?'#1A1612':'rgba(26,22,18,.55)';
-    ctx.lineWidth=1.5; ctx.stroke();
-  }
-}
-
-/* 按键进游戏：col = idx % 5 */
-function tilesKey(col, on){
-  GT.held[col]=!!on;
-  if(!GT.run || !on) return;
-  let best=-1, bestD=1e9;
-  for(let i=0;i<GT.notes.length;i++){
-    const n=GT.notes[i];
-    if(n.hit||n.col!==col) continue;
-    const d=Math.abs(n.y-GT.judgeY);
-    if(d<bestD){ bestD=d; best=i; }
-  }
-  if(best>=0 && bestD<74){
-    GT.notes[best].hit=true;
-    GT.score++; GT.combo++;
-    if(GT.combo>GT.best) GT.best=GT.combo;
-    document.getElementById('tBest').textContent=GT.best;
-    document.getElementById('tScore').textContent=GT.score;
-    document.getElementById('tCombo').textContent=GT.combo;
-    if(keyEls[col]) { keyEls[col].classList.add('hit'); setTimeout(function(){ keyEls[col].classList.remove('hit'); },260); }
-  }
-}
 
 /* =========================================================================
- *  游戏 2：音高反应
+ *  游戏：节奏模仿 —— 先听后敲；2 拍起步，逐关加长、加快、加空拍
  * ======================================================================= */
-const GP={ run:false, score:0, streak:0, best:0, target:-1, tEnd:0, tStart:0,
-           limit:3000, raf:0, locked:false, first:true };
+const GR={ run:false, level:1, best:1, streak:0, bpm:88, beatDur:680,
+           beats:[], cur:0, phase:'idle', waitTap:false, waitRest:false,
+           beatTimer:0, timers:[], rhKey:7 };
 
-function pitchStart(){
-  if(GP.run){ GP.run=false; GP.target=-1; document.getElementById('bPitch').textContent='开始';
-    document.getElementById('pSub').textContent='已结束，点「开始」重来'; markPitchRef(); return; }
-  GP.run=true; GP.score=0; GP.streak=0; GP.locked=false; GP.first=true;
+function grStart(){
+  if(GR.run){ grStop(); return; }
+  GR.run=true; GR.level=1; GR.best=1; GR.streak=0;
+  document.getElementById('bRhythm').textContent='结束';
+  document.getElementById('rLevel').textContent='1';
+  document.getElementById('rStreak').textContent='0';
+  document.getElementById('rBest').textContent='1';
+  document.getElementById('rSub').textContent='准备…';
+  setTimeout(function(){ if(GR.run) grNext(); }, 1200);
+  log('sy','节奏模仿开始');
+}
+function grStop(){
+  GR.run=false; GR.phase='idle'; GR.waitTap=GR.waitRest=false;
+  clearTimeout(GR.beatTimer); GR.timers.forEach(clearTimeout); GR.timers=[];
+  document.getElementById('bRhythm').textContent='开始';
+  document.getElementById('rSub').textContent='已结束，点「开始」重来';
+  grDraw([]);
+}
+function grNext(){
+  if(!GR.run) return;
+  const n=Math.min(GR.level+1,10);                 /* 第1关2拍，最多10拍 */
+  GR.bpm=Math.min(88+(GR.level-1)*8,150);
+  GR.beatDur=60000/GR.bpm;
+  const restP=Math.min(0.1+(GR.level-1)*0.06,0.45);
+  let beats=null, tries=0;
+  while(!beats && tries++<40){
+    const b=[];
+    for(let i=0;i<n;i++){
+      const hit=(i===0||i===n-1)?1:(Math.random()>=restP?1:0);
+      b.push(hit);
+    }
+    if(b.reduce(function(a,x){return a+x;},0)>=2) beats=b;
+  }
+  GR.beats=beats||[1,1];
+  GR.cur=0;
+  const pool=playables(), m=Math.floor(pool.length/2);
+  GR.rhKey=pool[m]!==undefined?pool[m]:7;
+  document.getElementById('rLevel').textContent=GR.level;
+  document.getElementById('rSub').textContent='听节奏…';
+  grDraw(GR.beats);
+  grPlay();
+}
+function grPlay(){
+  GR.phase='listen';
+  GR.timers=[];
+  GR.beats.forEach(function(b,i){
+    const t=setTimeout(function(){
+      grHighlight(i);
+      if(b===1){
+        sendKeyNote(GR.rhKey,100,1);
+        setTimeout(function(){ sendKeyNote(GR.rhKey,0,0); }, GR.beatDur*0.55);
+      }
+    }, i*GR.beatDur);
+    GR.timers.push(t);
+  });
+  GR.timers.push(setTimeout(function(){ if(GR.run){ GR.cur=0; grUserBeat(); } },
+    GR.beats.length*GR.beatDur+500));
+}
+function grUserBeat(){
+  if(!GR.run) return;
+  if(GR.cur>=GR.beats.length){ grWin(); return; }
+  GR.phase='user';
+  const i=GR.cur;
+  grHighlight(i);
+  if(GR.beats[i]===1){
+    GR.waitTap=true;
+    GR.beatTimer=setTimeout(function(){ if(GR.waitTap){ GR.waitTap=false; grFail(i,'这一拍没敲'); } }, GR.beatDur);
+  }else{
+    GR.waitRest=true;
+    GR.beatTimer=setTimeout(function(){ GR.waitRest=false; grAdvance(); }, GR.beatDur);
+  }
+}
+function grAdvance(){ GR.cur++; grUserBeat(); }
+function grTap(){
+  if(!GR.run||GR.phase!=='user') return;
+  if(GR.waitTap){
+    GR.waitTap=false; clearTimeout(GR.beatTimer);
+    grMarkCell(GR.cur,'ok'); grAdvance();
+  }else if(GR.waitRest){
+    GR.waitRest=false; clearTimeout(GR.beatTimer);
+    grFail(GR.cur,'空拍别敲');
+  }
+}
+function grWin(){
+  GR.streak++;
+  if(GR.level>GR.best){ GR.best=GR.level; document.getElementById('rBest').textContent=GR.best; }
+  document.getElementById('rStreak').textContent=GR.streak;
+  document.getElementById('rSub').textContent='✓ 全对！过关，下一关更长更快';
+  bumpFrog(document.querySelector('.fv[data-frog="奶跳蛙"]'),'fv-hop-once');
+  setTimeout(function(){ if(!GR.run) return; GR.level=Math.min(GR.level+1,10); grNext(); },1600);
+}
+function grFail(i,why){
+  GR.phase='over'; GR.waitTap=GR.waitRest=false;
+  GR.streak=0;
+  document.getElementById('rStreak').textContent='0';
+  grMarkCell(i,'bad');
+  document.getElementById('rSub').textContent='✗ 第 '+(i+1)+' 拍：'+why+'，这关重来';
+  setTimeout(function(){ if(GR.run) grNext(); },1700);
+}
+function grDraw(beats){
+  const box=document.getElementById('rBeats');
+  if(!box) return; box.innerHTML='';
+  beats.forEach(function(b,i){
+    const d=document.createElement('div'); d.className='rbeat'+(b===0?' rest':'');
+    d.textContent=i+1;
+    box.appendChild(d);
+  });
+}
+function grHighlight(i){
+  const box=document.getElementById('rBeats'); if(!box) return;
+  const cells=box.children;
+  for(let k=0;k<cells.length;k++) cells[k].classList.remove('on');
+  if(cells[i]) cells[i].classList.add('on');
+}
+function grMarkCell(i,cls){
+  const box=document.getElementById('rBeats'); if(!box||!box.children[i]) return;
+  box.children[i].classList.remove('on');
+  box.children[i].classList.add(cls);
+}
+
+
+/* 听音猜音：喇叭出音，按出来；1 个音起步，逐关加到多个音（和弦） */
+const GP={ run:false, level:1, best:1, streak:0, targets:[], done:[],
+           tStart:0, tEnd:0, limit:6000, raf:0, locked:false };
+
+/* 可弹的键（noteOf<=127），避开超域 */
+function playables(){ const a=[]; for(let i=0;i<15;i++) if(noteOf(i)<=127) a.push(i); return a; }
+
+function gpStart(){
+  if(GP.run){ gpStop(); return; }
+  GP.run=true; GP.level=1; GP.best=1; GP.streak=0;
   document.getElementById('bPitch').textContent='结束';
-  document.getElementById('pScore').textContent='0';
+  document.getElementById('pLevel').textContent='1';
   document.getElementById('pStreak').textContent='0';
-  document.getElementById('pTarget').textContent='…';
+  document.getElementById('pBest').textContent='1';
+  document.getElementById('pTarget').textContent='?';
   document.getElementById('pSub').textContent='准备…';
   document.getElementById('pTime').style.width='100%';
-  /* 先给 1.2s 缓冲再出题，避免一上来就 3 秒倒计时把人扣懵 */
-  setTimeout(function(){ if(GP.run) pitchNext(); }, 1200);
-  log('sy','音高反应开始');
+  setTimeout(function(){ if(GP.run) gpNext(); }, 1200);
+  log('sy','听音猜音开始');
+}
+function gpStop(){
+  GP.run=false; GP.raf=0; GP.targets=[]; GP.locked=false;
+  document.getElementById('bPitch').textContent='开始';
+  document.getElementById('pTarget').textContent='—';
+  document.getElementById('pSub').textContent='已结束，点「开始」重来';
+  document.getElementById('pTime').style.width='0%';
+  gpRefClear();
+}
+function gpPlayChord(){
+  if(!GP.targets.length) return;
+  GP.targets.forEach(function(i){ sendKeyNote(i,100,1); });
+  setTimeout(function(){ GP.targets.forEach(function(i){ sendKeyNote(i,0,0); }); }, 450);
+}
+function gpNext(){
+  if(!GP.run) return;
+  const pool=playables(), n=Math.min(GP.level,5);
+  const used=[], targets=[];
+  while(targets.length<n && used.length<pool.length){
+    const k=pool[Math.floor(Math.random()*pool.length)];
+    if(used.indexOf(k)>=0) continue;
+    used.push(k); targets.push(k);
+  }
+  GP.targets=targets; GP.done=[]; GP.locked=false;
+  GP.limit=Math.max(3500, 6000-(GP.level-1)*450);
+  GP.tStart=performance.now(); GP.tEnd=GP.tStart+GP.limit;
+  document.getElementById('pTarget').textContent='?';
+  document.getElementById('pSub').textContent='第 '+GP.level+' 关 · 听 '+targets.length+' 个音，按出来';
+  document.getElementById('pHintL').textContent=targets.length+' 个音';
+  document.getElementById('pTime').style.width='100%';
+  gpRefClear();
+  if(!GP.raf) GP.raf=requestAnimationFrame(gpLoop);
+  gpPlayChord();
+}
+function gpLoop(ts){
+  if(!GP.run){ GP.raf=0; return; }
+  if(!GP.targets.length){ GP.raf=requestAnimationFrame(gpLoop); return; }
+  const left=GP.tEnd-ts;
+  document.getElementById('pTime').style.width=Math.max(0,left/GP.limit*100)+'%';
+  if(left<=0 && !GP.locked) gpJudge(-1);
+  GP.raf=requestAnimationFrame(gpLoop);
+}
+function gpRefClear(){
+  const box=document.getElementById('pRef'); if(!box) return;
+  const c=box.children;
+  for(let i=0;i<c.length;i++) c[i].classList.remove('got','ans');
+}
+function gpRefMark(ok){
+  const box=document.getElementById('pRef'); if(!box) return;
+  const c=box.children;
+  for(let i=0;i<c.length;i++){
+    c[i].classList.remove('got','ans');
+    if(GP.targets.indexOf(i)<0) continue;
+    if(ok && GP.done.indexOf(i)>=0) c[i].classList.add('got');
+    if(!ok) c[i].classList.add('ans');
+  }
+}
+function gpJudge(idx){
+  if(!GP.run||GP.locked) return;
+  if(idx>=0 && GP.targets.indexOf(idx)>=0 && GP.done.indexOf(idx)<0){
+    GP.done.push(idx); gpRefMark(true);
+    if(GP.done.length===GP.targets.length){
+      GP.locked=true; GP.streak++;
+      if(GP.level>GP.best){ GP.best=GP.level; document.getElementById('pBest').textContent=GP.best; }
+      document.getElementById('pStreak').textContent=GP.streak;
+      const names=GP.targets.map(function(i){ return noteName(noteOf(i)); });
+      document.getElementById('pTarget').textContent=names.join(' + ');
+      document.getElementById('pSub').textContent='✓ 全对！';
+      bumpFrog(document.querySelector('.fv[data-frog="奶鸡"]'),'fv-jump-once');
+      setTimeout(function(){ if(!GP.run) return; GP.level=Math.min(GP.level+1,5); gpNext(); }, 1500);
+    }
+    return;
+  }
+  GP.locked=true; GP.streak=0;
+  document.getElementById('pStreak').textContent='0';
+  const names=GP.targets.map(function(i){ return noteName(noteOf(i)); });
+  document.getElementById('pTarget').textContent=names.join(' + ');
+  document.getElementById('pSub').textContent=(idx<0?'✗ 超时':'✗ 按错，这关重来');
+  gpRefMark(false);
+  bumpFrog(document.querySelector('.fv[data-frog="奶豆"]'),'fv-wig-once');
+  setTimeout(function(){ if(GP.run) gpNext(); }, 1700);
 }
 
-/* 15 格 ⇄ 音高对照表：新手不用背键位，照着找就行。
-   点一下会试发那个音（短按，由 STM32 那边保证最短发声时长）。 */
 function buildPitchRef(){
   const box=document.getElementById('pRef');
   if(!box) return;
@@ -1305,21 +1389,12 @@ function buildPitchRef(){
     d.addEventListener('pointerdown',function(e){
       e.preventDefault();
       if(dead) return;
-      d.classList.add('tgt');
       sendKeyNote(i,100,1);
-      setTimeout(function(){ sendKeyNote(i,0,0); if(GP.target!==i) d.classList.remove('tgt'); },120);
+      setTimeout(function(){ sendKeyNote(i,0,0); },120);
     });
     box.appendChild(d);
   }
-  markPitchRef();
-}
-function markPitchRef(){
-  const box=document.getElementById('pRef');
-  if(!box) return;
-  const cells=box.children;
-  for(let i=0;i<cells.length;i++){
-    cells[i].classList.toggle('tgt', GP.run && GP.target===i);
-  }
+
 }
 
 /* =======================================================================
@@ -1375,68 +1450,6 @@ function refreshInstSel(){
   for(let i=0;i<cells.length;i++) cells[i].classList.toggle('on',i===pIns);
 }
 
-function pitchNext(){
-  if(!GP.run) return;
-  GP.target=Math.floor(Math.random()*15);
-  GP.limit = GP.first ? 5000 : 3500;        /* 首题多给，后续正常 */
-  GP.first=false;
-  GP.tStart=performance.now(); GP.tEnd=GP.tStart+GP.limit; GP.locked=false;
-  const n=noteOf(GP.target);
-  document.getElementById('pTarget').textContent=noteName(n);
-  document.getElementById('pSub').textContent='第 '+(GP.target+1)+' 格 · '+fmtSec(GP.limit/1000)+' 秒内按下';
-  document.getElementById('pTime').style.width='100%';
-  if(!GP.raf) GP.raf=requestAnimationFrame(pitchLoop);
-  markPitchRef();
-  /* 目标音出现时喇叭先响一下，给耳朵一个参照，300ms 后松开 */
-  if(n<=127){
-    sendKeyNote(GP.target,100,1);
-    setTimeout(function(){ sendKeyNote(GP.target,0,0); },300);
-  }
-}
-
-function pitchLoop(ts){
-  if(!GP.run){ GP.raf=0; return; }
-  if(GP.target<0){ GP.raf=requestAnimationFrame(pitchLoop); return; }   /* 准备期不判超时 */
-  const left=GP.tEnd-ts;
-  document.getElementById('pTime').style.width=Math.max(0,left/GP.limit*100)+'%';
-  if(left<=0 && !GP.locked){ pitchJudge(-1); }
-  GP.raf=requestAnimationFrame(pitchLoop);
-}
-
-function pitchJudge(idx){
-  if(!GP.run||GP.locked) return;
-  GP.locked=true;
-
-  if(idx===GP.target){
-    GP.score++; GP.streak++;
-    if(GP.streak>GP.best) GP.best=GP.streak;
-    document.getElementById('pSub').textContent='✓ 正确！';
-  }else{
-    GP.score--; GP.streak=0;
-    document.getElementById('pSub').textContent=(idx<0?'✗ 超时':('✗ 按错（你按了第 '+(idx+1)+' 格）'))+' ，-1';
-  }
-  document.getElementById('pScore').textContent=GP.score;
-  document.getElementById('pStreak').textContent=GP.streak;
-  document.getElementById('pBest').textContent=GP.best;
-  if(idx===GP.target){ bumpFrog(document.querySelector('.fv[data-frog="奶鸡"]'),'fv-jump-once'); }
-  else { bumpFrog(document.querySelector('.fv[data-frog="奶豆"]'),'fv-wig-once'); }
-
-  if(GP.score>=10){ pitchEnd('win'); return; }
-  if(GP.score<=-5){ pitchEnd('lose'); return; }
-  setTimeout(function(){ if(GP.run) pitchNext(); }, 220);
-}
-
-function pitchEnd(kind){
-  GP.run=false; GP.raf=0; GP.target=-1;
-  document.getElementById('bPitch').textContent='开始';
-  document.getElementById('pTarget').textContent = kind==='win'?'通关':'失败';
-  document.getElementById('pSub').textContent = kind==='win'
-    ? '拿到 +10，挑战成功。再来一局？' : '-5，挑战失败。降难度：把八度调低一点';
-  document.getElementById('pTime').style.width='0%';
-  markPitchRef();
-  log(kind==='win'?'rx':'er', kind==='win'?'音高反应通关':'音高反应失败');
-}
-
 /* 统一按键入口：网页琴键、板载键、电脑键盘都走这里 */
 function emitKey(idx,on){
   idx=+idx; on=+on;
@@ -1456,8 +1469,7 @@ function emitKey(idx,on){
     var fe=document.querySelector('.fv[data-frog="大耳奶兜"]'); if(fe) bumpFrog(fe,'fv-wig-once');
   }
 
-  tilesKey(idx%5,on);
-  if(on) pitchJudge(idx);
+  if(on){ gpJudge(idx); grTap(); }
 }
 
 /* =========================================================================
@@ -1537,8 +1549,9 @@ document.getElementById('fileIn').addEventListener('change',function(){
   })();
 });
 
-document.getElementById('bTiles').addEventListener('click',tilesStart);
-document.getElementById('bPitch').addEventListener('click',pitchStart);
+document.getElementById('bPitch').addEventListener('click',gpStart);
+document.getElementById('bRhythm').addEventListener('click',grStart);
+document.getElementById('bReplay').addEventListener('click',function(){ if(GP.run) gpPlayChord(); });
 document.getElementById('bHello').addEventListener('click',sendHello);
 document.getElementById('bStatus').addEventListener('click',function(){ fetch('/api/status').then(r=>r.json()).then(function(o){ log('sy','WS '+o.ws_clients+' 端 · RSSI '+o.rssi+' · 运行 '+Math.floor(o.uptime_ms/1000)+'s'); }); });
 document.getElementById('bClear').addEventListener('click',clearLog);
@@ -1567,7 +1580,6 @@ window.addEventListener('blur',function(){
   for(const k in pcDown) pcDown[k]=0;
   pcDown={};
 });
-window.addEventListener('resize',function(){ resizeTiles(); });
 
 /* === 奶氏家族：奶蛙官网角色原图抠图（去掉豆奶），WebP base64 内嵌，离线热点可用。
    不集中展示：每只按 data-frog 名字嵌在各自的位置（顶栏/欢迎条/屏幕/各卡片标题/搜索框等）=== */
@@ -1596,7 +1608,7 @@ document.addEventListener('click',function(e){
  *  启动
  * ======================================================================= */
 buildFrogs(); buildKeys(); buildInstGrid(); syncParams(); setDot('dWifi',true); connect();
-loadSongs(); loadMp3(); resizeTiles();
+loadSongs(); loadMp3();
 
 setInterval(function(){ if(listenBusy) return; if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
 setInterval(function(){ if(mp3Playing) pollMp3(); },5000);
