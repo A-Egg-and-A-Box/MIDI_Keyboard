@@ -104,6 +104,30 @@ static const char *STA_PASS = "";
 WebServer        http(HTTP_PORT);
 WebSocketsServer ws(WS_PORT);
 
+/* ---------------------------------------------------------------------------
+ *  日志镜像：同时写到原生 USB CDC（Serial）和 UART0（Serial0 → 板载 CH343）
+ *
+ *  本工程 FQBN 是 USBMode=hwcdc / CDCOnBoot=cdc，Serial 宏指向原生 USB 口；
+ *  只插 CH343 那根 USB-C 时，应用日志一条也看不到（只有 ROM 启动横幅）。
+ *  Serial0 是 UART0（TX=GPIO43 / RX=GPIO44），板上经 CH343 转成 USB，
+ *  所以让日志走双路：插哪个口都能看。
+ *
+ *  原生 USB 没插时 HWCDC::write() 只是丢弃数据、不会阻塞，写两份是安全的；
+ *  这里仍用 if (Serial) 跳过没插的那一路，省掉无用的环形缓冲操作。
+ * ------------------------------------------------------------------------- */
+class LogMirror : public Print {
+public:
+    size_t write(uint8_t c) override {
+        if (Serial) Serial.write(c);
+        return Serial0.write(c);
+    }
+    size_t write(const uint8_t *buf, size_t n) override {
+        if (Serial) Serial.write(buf, n);
+        return Serial0.write(buf, n);
+    }
+};
+static LogMirror Log;
+
 /* 曲库与播放器：FAT 分区存 .mid，解析成事件表，按毫秒把 NOTE 帧喂给 STM32。
    以前这套活在 STM32 里（6KB Flash + 20ms 定时器 + 录制向导），现在搬过来了。 */
 #include "midi_player.h"
@@ -337,13 +361,13 @@ static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t len)
 
     case WStype_CONNECTED: {
         IPAddress ip = ws.remoteIP(num);
-        Serial.printf("[WS] 网页 #%u 已连接，来自 %s\n", num, ip.toString().c_str());
+        Log.printf("[WS] 网页 #%u 已连接，来自 %s\n", num, ip.toString().c_str());
         led(0, 0, 40);
         break;
     }
 
     case WStype_DISCONNECTED:
-        Serial.printf("[WS] 网页 #%u 断开，还剩 %u 个\n", num, ws.connectedClients());
+        Log.printf("[WS] 网页 #%u 断开，还剩 %u 个\n", num, ws.connectedClients());
         if (ws.connectedClients() == 0) led(0, 20, 0);
         break;
 
@@ -382,18 +406,21 @@ static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t len)
 
 void setup(void)
 {
-    Serial.begin(115200);       /* USB CDC，插上就能在串口监视器里看 */
+    Serial.begin(115200);       /* 原生 USB CDC，插上就能在串口监视器里看 */
+    /* CH343 转串口接在 UART0 上，应用日志镜像一份到这里，插一根线就能看 */
+    Serial0.setTxBufferSize(2048);
+    Serial0.begin(115200);
     delay(200);
 
-    Serial.println();
-    Serial.println("========================================");
-    Serial.println("  MIDI Keyboard Web Bridge  (ESP32-S3)");
-    Serial.println("========================================");
+    Log.println();
+    Log.println("========================================");
+    Log.println("  MIDI Keyboard Web Bridge  (ESP32-S3)");
+    Log.println("========================================");
 
     /* 启动信息：换板后先看这一行，确认 Flash/PSRAM 识别正确。
        N16R8 应为 Flash 16384KB、PSRAM 8192KB；若 PSRAM 报 0，说明 PSRAM
        档位选错（应选 OPI/Octal），大缓冲会退回内部堆，容易卡顿。 */
-    Serial.printf("[CHIP] Flash %u KB  PSRAM %u KB  空闲堆 %u KB  空闲PSRAM %u KB\n",
+    Log.printf("[CHIP] Flash %u KB  PSRAM %u KB  空闲堆 %u KB  空闲PSRAM %u KB\n",
                   (unsigned)ESP.getFlashChipSize() / 1024,
                   (unsigned)ESP.getPsramSize() / 1024,
                   (unsigned)ESP.getFreeHeap() / 1024,
@@ -407,7 +434,7 @@ void setup(void)
     Serial1.setRxBufferSize(4096);
     Serial1.setTxBufferSize(2048);
     Serial1.begin(LINK_BAUD, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
-    Serial.printf("[UART] %d bps  RX=GPIO%d  TX=GPIO%d  RXbuf=4096 TXbuf=2048\n",
+    Log.printf("[UART] %d bps  RX=GPIO%d  TX=GPIO%d  RXbuf=4096 TXbuf=2048\n",
                   LINK_BAUD, PIN_UART_RX, PIN_UART_TX);
 
     /* ---- 2. 联网 ----
@@ -428,20 +455,20 @@ void setup(void)
 
     /* 设备连上/离开热点时打串口日志：能区分“压根没连上”和“连上了但网页打不开”。 */
     WiFi.onEvent([](arduino_event_id_t ev, arduino_event_info_t) {
-        if (ev == ARDUINO_EVENT_WIFI_AP_STACONNECTED) Serial.println("[WiFi] 设备已连上热点");
-        else if (ev == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED) Serial.println("[WiFi] 设备离开热点");
+        if (ev == ARDUINO_EVENT_WIFI_AP_STACONNECTED) Log.println("[WiFi] 设备已连上热点");
+        else if (ev == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED) Log.println("[WiFi] 设备离开热点");
     });
 
-    Serial.printf("[WiFi] 热点 %s : %s  信道=6  在线设备=%d\n",
+    Log.printf("[WiFi] 热点 %s : %s  信道=6  在线设备=%d\n",
                   apOK ? "已开启" : "开启失败", AP_SSID, WiFi.softAPgetStationNum());
-    Serial.printf("[WiFi] 密码 %s\n", AP_PASS);
-    Serial.printf("[HTTP] 热点地址 http://%s/\n", WiFi.softAPIP().toString().c_str());
+    Log.printf("[WiFi] 密码 %s\n", AP_PASS);
+    Log.printf("[HTTP] 热点地址 http://%s/\n", WiFi.softAPIP().toString().c_str());
     led(20, 0, 0);
 
     /* ---- 3. mDNS：iPhone / 部分安卓可以直接用 midi.local 打开 ---- */
     if (MDNS.begin("midi")) {
         MDNS.addService("http", "tcp", HTTP_PORT);
-        Serial.println("[mDNS] 也可以试 http://midi.local/");
+        Log.println("[mDNS] 也可以试 http://midi.local/");
     }
 
     /* ---- 4. HTTP 服务器 ---- */
@@ -449,7 +476,7 @@ void setup(void)
         /* 网页打不开时，先看这行有没有打印出来：
            有 → 请求已经到板子了，问题在内容/浏览器；
            没有 → 手机根本没连上这台设备，别在代码里找。 */
-        Serial.printf("[WEB] 请求网页，内置 %u 字节\n", (unsigned)strlen(PAGE_HTML));
+        Log.printf("[WEB] 请求网页，内置 %u 字节\n", (unsigned)strlen(PAGE_HTML));
 
         /* 优先发 FAT 里从 GitHub 拉下来的那份，没有再回落到内置 PAGE_HTML。
            阈值 20000 是有意的：正常的 index.html 有 49KB。拉了一半的文件、
@@ -500,7 +527,7 @@ void setup(void)
             File wf = FFat.open(NE_WEB_PATH, FILE_READ);
             if (wf) { wsz = wf.size(); wf.close(); }
         }
-        Serial.printf("[WEB] FAT 网页 %u 字节 %s\n", wsz,
+        Log.printf("[WEB] FAT 网页 %u 字节 %s\n", wsz,
                       (wsz >= 20000) ? "(用这一份)" : "(跳过，用内置)");
     }
 
@@ -512,24 +539,24 @@ void setup(void)
     });
 
     http.begin();
-    Serial.printf("[HTTP] 监听 %d 端口\n", HTTP_PORT);
+    Log.printf("[HTTP] 监听 %d 端口\n", HTTP_PORT);
 
     /* ---- 5. WebSocket 服务器 ---- */
     ws.begin();
     ws.onEvent(onWsEvent);
-    Serial.printf("[WS]   监听 %d 端口\n", WS_PORT);
+    Log.printf("[WS]   监听 %d 端口\n", WS_PORT);
 
     upLen = 0;
     /* AP 自检放最后：这里 USB 早就稳定了，这条一定能被串口看到。
        softAP 返回 false 就是没广播出去，手机上当然也找不到热点。 */
-    Serial.printf("[WiFi] AP 自检：%s  SSID=%s  IP=%s  模式=%d\n",
+    Log.printf("[WiFi] AP 自检：%s  SSID=%s  IP=%s  模式=%d\n",
                   apOK ? "已开启" : "开启失败",
                   AP_SSID,
                   WiFi.softAPIP().toString().c_str(),
                   (int)WiFi.getMode());
-    Serial.println("========================================");
-    Serial.println("  就绪：让手机连 WiFi，然后打开上面的网址");
-    Serial.println("========================================");
+    Log.println("========================================");
+    Log.println("  就绪：让手机连 WiFi，然后打开上面的网址");
+    Log.println("========================================");
 }
 
 /* 主循环里任一段超过这个时长就报一行。
@@ -538,8 +565,8 @@ void setup(void)
 static void loopSlow(const char *tag, uint32_t us)
 {
     if (us < 100000) return;
-    if (!Serial) return;                /* 没插 USB 就别写，免得反过来阻塞 */
-    Serial.printf("[SLOW] %-6s %lu us\n", tag, (unsigned long)us);
+    /* 走镜像日志：就算只插 CH343（原生 USB 没插）也能在串口里看到 */
+    Log.printf("[SLOW] %-6s %lu us\n", tag, (unsigned long)us);
 }
 
 void loop(void)
@@ -568,7 +595,7 @@ void loop(void)
                 }
                 rxTypeCnt[t] = 0;
             }
-            Serial.println(line);
+            Log.println(line);
         }
         rxByteWin = 0;
         rxWinTs = millis();
@@ -579,7 +606,7 @@ void loop(void)
     if ((uint32_t)(millis() - apCheckTs) >= 5000) {
         apCheckTs = millis();
         if (WiFi.getMode() != WIFI_MODE_AP || WiFi.softAPIP() == IPAddress(0, 0, 0, 0)) {
-            Serial.println("[WiFi] 热点异常，重新拉起");
+            Log.println("[WiFi] 热点异常，重新拉起");
             WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 4);
         }
     }

@@ -762,7 +762,7 @@ static void plUpload(void)
         }
 
         if (!pl_fsok) {
-            Serial.println("[UP] 文件系统没挂上，拒收");
+            Log.println("[UP] 文件系统没挂上，拒收");
             return;
         }
 
@@ -771,7 +771,7 @@ static void plUpload(void)
         String path = String(PL_DIR) + "/" + gUpName;
         gUpFile = FFat.open(path.c_str(), FILE_WRITE);
         gUpOK   = (bool)gUpFile;
-        Serial.printf("[UP] %s (%u B) -> %s\n", gUpName, (unsigned)up.totalSize, gUpOK ? "ok" : "fail");
+        Log.printf("[UP] %s (%u B) -> %s\n", gUpName, (unsigned)up.totalSize, gUpOK ? "ok" : "fail");
 
     } else if (up.status == UPLOAD_FILE_WRITE) {
         if (gUpOK && gUpFile) {
@@ -781,10 +781,10 @@ static void plUpload(void)
         if (gUpFile) gUpFile.close();
         uint32_t ms = millis() - gUpT0;
         if (ms == 0) ms = 1;
-        Serial.printf("[UP] mid %u B / %u ms = %u KB/s\n",
+        Log.printf("[UP] mid %u B / %u ms = %u KB/s\n",
                       (unsigned)up.totalSize, (unsigned)ms,
                       (unsigned)((up.totalSize / 1024u) * 1000u / ms));
-        Serial.printf("[UP] 完成，%u 字节\n", (unsigned)up.totalSize);
+        Log.printf("[UP] 完成，%u 字节\n", (unsigned)up.totalSize);
     } else if (up.status == UPLOAD_FILE_ABORTED) {
         if (gUpFile) gUpFile.close();
         String path = String(PL_DIR) + "/" + gUpName;
@@ -811,11 +811,11 @@ static void plBegin(WebServer *h, WebSocketsServer *w)
     pl_fsok = FFat.begin(true);          /* true = 挂不上就格式化，第一次用必然要走这一步 */
     if (pl_fsok) {
         FFat.mkdir(PL_DIR);
-        Serial.printf("[FS] 曲库就绪：总 %u B，可用 %u B\n",
+        Log.printf("[FS] 曲库就绪：总 %u B，可用 %u B\n",
                       (unsigned)FFat.totalBytes(),
                       (unsigned)(FFat.totalBytes() - FFat.usedBytes()));
     } else {
-        Serial.println("[FS] FAT 分区挂载失败 —— 检查分区方案是不是 Custom（工程自带 partitions.csv）");
+        Log.println("[FS] FAT 分区挂载失败 —— 检查分区方案是不是 Custom（工程自带 partitions.csv）");
     }
 
     pl_http->on("/api/list",    HTTP_GET,  plApiList);

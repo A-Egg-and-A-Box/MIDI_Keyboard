@@ -699,20 +699,20 @@ static void neUpHandle(void)
         if (neUpFile) neUpFile.close();
         if (neUpErr) {
             neUpDrop();
-            Serial.printf("[UP] 失败(%u) 已删除《%s》\n", (unsigned)neUpErr, neUpName.c_str());
+            Log.printf("[UP] 失败(%u) 已删除《%s》\n", (unsigned)neUpErr, neUpName.c_str());
             return;
         }
         uint32_t ms = millis() - neUpT0;
         if (ms == 0) ms = 1;
         /* 实测速率：判断上传慢到底卡在 FAT 写入还是 WiFi */
-        Serial.printf("[UP] mp3 %u B / %u ms = %u KB/s\n",
+        Log.printf("[UP] mp3 %u B / %u ms = %u KB/s\n",
                       (unsigned)neUpWritten, (unsigned)ms,
                       (unsigned)((neUpWritten / 1024u) * 1000u / ms));
     } else if (up.status == UPLOAD_FILE_ABORTED) {
         /* 手机取消/断线时只会走这里，不会走 END。
            漏掉这一支的话文件句柄一直挂着、半截文件还会留在盘里。 */
         neUpDrop();
-        Serial.printf("[UP] 中断，已删除残片《%s》\n", neUpName.c_str());
+        Log.printf("[UP] 中断，已删除残片《%s》\n", neUpName.c_str());
     }
 }
 
@@ -765,8 +765,9 @@ static void neMp3Stat(void)
     statTs   = now;
     statSent = neSent;
 
-    if (nePlay == 0 || !Serial) return;
-    Serial.printf("[MP3] %lu B/s br=%uk %s %lu/%lu\n",
+    /* 日志走 Log 镜像（USB CDC + CH343），原生 USB 没插也能从 CH343 看到 */
+    if (nePlay == 0) return;
+    Log.printf("[MP3] %lu B/s br=%uk %s %lu/%lu\n",
                   (unsigned long)((uint32_t)((uint64_t)d * 1000ULL / dt)),
                   (unsigned)neBitrate,
                   neCredit ? "cred" : "pace",
