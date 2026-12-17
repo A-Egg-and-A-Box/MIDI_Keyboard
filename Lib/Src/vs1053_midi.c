@@ -205,17 +205,19 @@ void VS1053_MIDI_SetExpression(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8
 /* 进入 MP3 解码模式：复位芯片、不加载 MIDI 补丁 */
 void VS1053_Audio_Enter(VS1053_HandleTypeDef *hvs){
 	VS1053_Init(hvs);                          /* 硬件复位 + soft_reset，SCI_MODE=0x0890 */
-	/* 0x0840 = SM_SDINEW (bit11) | SM_STREAM (bit6)。
-	   手册 7.1（SCI_MODE 位表）：
+	/* 0x0800 = SM_SDINEW (bit11) 只有这一位，等于芯片的复位默认值。
+	   手册 8.7.1（SCI_MODE 位表 / p39）：
 	     bit5 = SM_TESTS  —— SDI 测试模式，开了之后芯片不做正常解码
-	     bit6 = SM_STREAM —— 流模式，码流短暂断供时沿用上一采样率继续输出
-	   之前这里写的是 0x0820，0x20 落在 bit5 上，等于把测试模式打开了。
-	   这一位一开，DREQ 行为就不正常，听感就是"比改之前还卡"。
-	   必须写 0x0840。
-	   另外 soft_reset 留下的 0x0890 带着 EarSpeaker（bit4|bit7）：
-	   放 mp3 时这套空间 DSP 既费算力又让声音发飘，关掉。
-	   MIDI 模式仍保留 0x0890，那是为了合成音色的空间感，两回事。 */
-	VS1053_WriteRegister(hvs, VS1053_SCI_MODE, 0x0840);
+	     bit6 = SM_STREAM —— 流模式："VS1053b 将会试图修改它的播放速度
+	                         最多 5% 来使输入缓冲区保持一半是满的"
+	   之前写的是 0x0840（SDINEW|STREAM，更早是 0x0820 误开 bit5）：
+	   开着 SM_STREAM 时芯片会自己给歌曲变速来追缓冲水位，听感就是
+	   整首歌变调（实测 AUDATA 报到 ~46790Hz，比源 44100Hz 高了约 6%）；
+	   我们已经有字节额度流控保证喂数均匀，不需要流模式的自动调速。
+	   所以这里把 SM_STREAM、SM_TESTS、EarSpeaker(bit7|4) 全部清零，
+	   只保留 SM_SDINEW（普通本地解码模式）。MIDI 模式仍用 0x0890，
+	   那是为了合成音色的空间感，两回事。 */
+	VS1053_WriteRegister(hvs, VS1053_SCI_MODE, 0x0800);
 	VS1053_SetOutputVolume(hvs, 125);
 	VS1053_WaitForDREQ(hvs);
 }
