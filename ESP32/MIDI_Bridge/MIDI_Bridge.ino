@@ -409,12 +409,22 @@ void setup(void)
        实测按键往返会周期性抖 20~100ms。 */
     WiFi.setSleep(false);
 
-    /* 固定信道 6（2.4GHz，避开 1/11 边缘）、不隐藏、最多 4 个客户端；
-       显式配静态 IP，避免某些路由/手机拿到的 AP 地址和网页上写的 192.168.4.1 对不上。 */
-    WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
-                      IPAddress(255, 255, 255, 0));
+    /* 固定信道 6（2.4GHz，避开 1/11 边缘）、不隐藏、最多 4 个客户端。
+       第一次没起来就等 300ms 重试一次，避免偶发起热点失败导致搜不到。 */
     bool apOK = WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 4);
-    Serial.printf("[WiFi] 热点 %s : %s\n", apOK ? "已开启" : "开启失败", AP_SSID);
+    if (!apOK) {
+        delay(300);
+        apOK = WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 4);
+    }
+
+    /* 设备连上/离开热点时打串口日志：能区分“压根没连上”和“连上了但网页打不开”。 */
+    WiFi.onEvent([](arduino_event_id_t ev, arduino_event_info_t) {
+        if (ev == ARDUINO_EVENT_WIFI_AP_STACONNECTED) Serial.println("[WiFi] 设备已连上热点");
+        else if (ev == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED) Serial.println("[WiFi] 设备离开热点");
+    });
+
+    Serial.printf("[WiFi] 热点 %s : %s  信道=6  在线设备=%d\n",
+                  apOK ? "已开启" : "开启失败", AP_SSID, WiFi.softAPgetStationNum());
     Serial.printf("[WiFi] 密码 %s\n", AP_PASS);
     Serial.printf("[HTTP] 热点地址 http://%s/\n", WiFi.softAPIP().toString().c_str());
     led(20, 0, 0);
@@ -465,7 +475,8 @@ void setup(void)
 
     http.on("/api/status", HTTP_GET, []() {
         String j = "{\"ws_clients\":" + String(ws.connectedClients()) +
-                   ",\"rssi\":" + String(WiFi.RSSI()) +
+                   ",\"stations\":" + String(WiFi.softAPgetStationNum()) +
+                   ",\"channel\":6" +
                    ",\"uptime_ms\":" + String(millis()) + "}";
         http.send(200, "application/json", j);
     });
@@ -552,6 +563,16 @@ void loop(void)
         }
         rxByteWin = 0;
         rxWinTs = millis();
+    }
+
+    /* 每 5 秒自检一次热点：模式被切走或拿到 0.0.0.0 就重新拉起，自愈一次。 */
+    static uint32_t apCheckTs = 0;
+    if ((uint32_t)(millis() - apCheckTs) >= 5000) {
+        apCheckTs = millis();
+        if (WiFi.getMode() != WIFI_MODE_AP || WiFi.softAPIP() == IPAddress(0, 0, 0, 0)) {
+            Serial.println("[WiFi] 热点异常，重新拉起");
+            WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 4);
+        }
     }
 
     loopSlow("http",   tB - tA);
