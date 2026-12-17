@@ -62,6 +62,7 @@ body::before{
 .lamp i{width:9px;height:9px;border-radius:50%;background:#D9CFBA;border:1.5px solid var(--ink);transition:.25s}
 .lamp.on i{background:var(--eye-g);box-shadow:0 0 0 2px rgba(131,204,115,.35)}
 .lamp.err i{background:var(--tongue);box-shadow:0 0 0 2px rgba(255,77,77,.28)}
+.lamp.wait i{background:#E8A33D;box-shadow:0 0 0 2px rgba(232,163,61,.32)}
 .lamp.on{color:var(--ink);background:var(--frog-soft)}
 @media (max-width:400px){.lamp{padding:4px 7px;gap:4px;font-size:10.5px}.lamps{gap:4px}.brand{font-size:15px}}
 
@@ -387,7 +388,7 @@ details li{margin:5px 0}
 }
 .boot-fx.hide{opacity:0;pointer-events:none}
 .boot-cv{
-  width:min(60vw,260px);height:auto;aspect-ratio:300/480;display:block;
+  width:min(42vw,180px);height:auto;aspect-ratio:300/480;display:block;
   background:transparent;pointer-events:none;
   filter:drop-shadow(0 12px 20px rgba(26,22,18,.22));
   opacity:0;transform:scale(.88);
@@ -395,7 +396,7 @@ details li{margin:5px 0}
 }
 .boot-cv.in{opacity:1;transform:scale(1)}
 .boot-thumb{
-  width:min(60vw,260px);height:auto;aspect-ratio:300/480;display:block;
+  width:min(42vw,180px);height:auto;aspect-ratio:300/480;display:block;
   background:transparent;pointer-events:none;
   filter:drop-shadow(0 12px 20px rgba(26,22,18,.22));
 }
@@ -977,7 +978,7 @@ function log(kind,msg){
   logBox.scrollTop=logBox.scrollHeight;
 }
 function clearLog(){ logBox.innerHTML=''; }
-function setDot(id,ok){ const el=document.getElementById(id); if(!el) return; el.classList.toggle('on',!!ok); el.classList.toggle('err',!ok); }
+function setDot(id,ok){ const el=document.getElementById(id); if(!el) return; el.classList.toggle('on',ok===true); el.classList.toggle('err',ok===false); el.classList.toggle('wait',ok===null); }
 
 /* =========================================================================
  *  WebSocket
@@ -987,8 +988,8 @@ function connect(){
   const host=location.hostname||'192.168.4.1';
   ws=new WebSocket('ws://'+host+':81/');
   ws.binaryType='arraybuffer';
-  ws.onopen=function(){ wsReady=true;retry=0;setDot('dWs',true);log('tx','WebSocket 已连接 → '+host+':81');sendHello(); };
-  ws.onclose=function(){ wsReady=false;setDot('dWs',false);retry=Math.min(retry+1,6);const w=400*retry;log('er','WebSocket 断开，'+w+'ms 后重连');setTimeout(connect,w); };
+  ws.onopen=function(){ wsReady=true;retry=0;lastRxTs=Date.now();setDot('dWs',true);setDot('dStm',null);log('tx','WebSocket 已连接 → '+host+':81');sendHello(); };
+  ws.onclose=function(){ wsReady=false;setDot('dWs',false);setDot('dStm',null);retry=Math.min(retry+1,6);const w=400*retry;log('er','WebSocket 断开，'+w+'ms 后重连');setTimeout(connect,w); };
   ws.onerror=function(){};
   ws.onmessage=function(ev){
     if(ev.data instanceof ArrayBuffer){ feed(new Uint8Array(ev.data)); return; }
@@ -1810,10 +1811,10 @@ document.addEventListener('click',function(e){
 /* =========================================================================
  *  启动
  * ======================================================================= */
-buildFrogs(); buildKeys(); buildInstGrid(); syncParams(); setDot('dWifi',true); connect();
+buildFrogs(); buildKeys(); buildInstGrid(); syncParams(); setDot('dWifi',true); setDot('dStm',null); connect();
 loadSongs(); loadMp3();
 
-setInterval(function(){ if(listenBusy) return; if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
+setInterval(function(){ if(listenBusy) return; if(!wsReady){ setDot('dStm',null); return; } if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
 setInterval(function(){ if(mp3Playing) pollMp3(); },5000);
 window.addEventListener('beforeunload',function(){ if(ws&&wsReady) ws.close(); });
 

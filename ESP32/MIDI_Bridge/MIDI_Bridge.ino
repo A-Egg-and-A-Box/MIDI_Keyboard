@@ -409,7 +409,11 @@ void setup(void)
        实测按键往返会周期性抖 20~100ms。 */
     WiFi.setSleep(false);
 
-    bool apOK = WiFi.softAP(AP_SSID, AP_PASS);
+    /* 固定信道 6（2.4GHz，避开 1/11 边缘）、不隐藏、最多 4 个客户端；
+       显式配静态 IP，避免某些路由/手机拿到的 AP 地址和网页上写的 192.168.4.1 对不上。 */
+    WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
+                      IPAddress(255, 255, 255, 0));
+    bool apOK = WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 4);
     Serial.printf("[WiFi] 热点 %s : %s\n", apOK ? "已开启" : "开启失败", AP_SSID);
     Serial.printf("[WiFi] 密码 %s\n", AP_PASS);
     Serial.printf("[HTTP] 热点地址 http://%s/\n", WiFi.softAPIP().toString().c_str());

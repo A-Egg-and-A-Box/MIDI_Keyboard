@@ -36,7 +36,7 @@
 #define NE_DIAG_CREDIT 0x01        /* DIAG 第 2 字节：STM32 支持字节额度流控 */
 
 #define NE_CTL_RETRY_MS  800       /* CTL 应答这么久没来就重发一次 */
-#define NE_STALL_MS      4000      /* 这么久没任何进展/额度 → 认为链路断了，收尾 */
+#define NE_STALL_MS      6000      /* 这么久没任何进展/额度 → 认为链路断了，收尾 */
 #define NE_END_WAIT_MS   1200      /* 文件读完等 ring 排空的兜底超时 */
 
 static WebServer        *ne_http = nullptr;
