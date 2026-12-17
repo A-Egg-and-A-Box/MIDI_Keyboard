@@ -390,6 +390,15 @@ void setup(void)
     Serial.println("  MIDI Keyboard Web Bridge  (ESP32-S3)");
     Serial.println("========================================");
 
+    /* 启动信息：换板后先看这一行，确认 Flash/PSRAM 识别正确。
+       N16R8 应为 Flash 16384KB、PSRAM 8192KB；若 PSRAM 报 0，说明 PSRAM
+       档位选错（应选 OPI/Octal），大缓冲会退回内部堆，容易卡顿。 */
+    Serial.printf("[CHIP] Flash %u KB  PSRAM %u KB  空闲堆 %u KB  空闲PSRAM %u KB\n",
+                  (unsigned)ESP.getFlashChipSize() / 1024,
+                  (unsigned)ESP.getPsramSize() / 1024,
+                  (unsigned)ESP.getFreeHeap() / 1024,
+                  (unsigned)ESP.getFreePsram() / 1024);
+
     /* ---- 1. 先把到 STM32 的串口开起来 ----
        921600 是每毫秒 92 字节。默认 RX 缓冲只有 256 字节，够跑 2.8ms；
        只要 loop 转慢一点（写 FAT、发大文件）就会丢字节，上行帧直接断档。
