@@ -421,6 +421,23 @@ details li{margin:5px 0}
 }
 .boot-thumb.hidden{display:none}
 .boot-skip{font-size:12px;color:var(--ink-mute);font-weight:600;pointer-events:none;text-shadow:0 1px 0 rgba(255,252,242,.9)}
+
+/* 浏览器不支持 Web Bluetooth 时的引导面板：替代以前那个只有一句“请用 Chrome”的 alert */
+#bleHelp{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(26,22,18,.5)}
+#bleHelp.show{display:flex}
+#bleHelp .bh-card{width:100%;max-width:380px;max-height:86vh;overflow:auto;background:var(--card);border:2px solid var(--ink);border-radius:18px;box-shadow:0 6px 0 var(--ink);padding:16px 16px 12px;font-size:13px;line-height:1.65}
+#bleHelp h3{margin:0 0 4px;font-size:16px}
+#bleHelp .bh-who{color:var(--ink-mute);font-size:12px;margin-bottom:8px}
+#bleHelp .bh-tip{margin:0 0 6px;padding:7px 10px;border-radius:10px;background:var(--frog-soft);border:1.5px dashed var(--ink);font-size:12.5px;display:none}
+#bleHelp .bh-tip.show{display:block}
+#bleHelp .bh-opt{border:1.5px solid var(--ink);border-radius:12px;padding:9px 11px;margin:8px 0;background:var(--card)}
+#bleHelp .bh-opt.hot{background:var(--frog-soft)}
+#bleHelp .bh-opt b{display:block;margin-bottom:2px}
+#bleHelp code{font-family:inherit;font-weight:700;background:#fff;border:1px solid var(--ink);border-radius:6px;padding:0 4px}
+#bleHelp .bh-btn{display:flex;gap:8px;margin-top:10px}
+#bleHelp button{flex:1;appearance:none;font-family:inherit;font-size:13px;font-weight:700;padding:9px 8px;border:2px solid var(--ink);border-radius:999px;background:var(--frog);color:var(--ink);cursor:pointer}
+#bleHelp button.ghost{background:var(--card)}
+#bleHelp button:active{transform:translateY(1px)}
 </style>
 </head>
 <body>
@@ -688,6 +705,27 @@ details li{margin:5px 0}
 </div>
 
 </div><!-- /wrap -->
+
+<!-- 这个浏览器没有 Web Bluetooth 时弹出的引导面板（内容由 bleHelpShow() 填） -->
+<div id="bleHelp" role="dialog" aria-modal="true" aria-labelledby="bhTitle">
+  <div class="bh-card">
+    <h3 id="bhTitle">这个浏览器没有蓝牙接口</h3>
+    <div class="bh-who" id="bhWho"></div>
+    <div class="bh-tip" id="bhTip"></div>
+    <div class="bh-opt hot">
+      <b>① 不用换浏览器：走板子热点（任何浏览器都行）</b>
+      手机连 WiFi <code>MIDI-Keyboard</code>（密码 <code>midi123456</code>），再打开 <code>http://192.168.4.1</code>。同一个控制台，弹奏、曲库、游戏、上传全都有，只是手机要先切一下 WiFi。
+    </div>
+    <div class="bh-opt">
+      <b>② 想用蓝牙、又不想切 WiFi：换一个带蓝牙的浏览器打开本页</b>
+      安卓上 <b>Chrome、Edge、三星浏览器</b> 支持，把本页链接粘过去、点右上角「蓝牙」即可；<b>iPhone 任何浏览器都不支持</b>，只能用 ①。
+    </div>
+    <div class="bh-btn">
+      <button class="ghost" id="bhCopy" type="button">复制本页链接</button>
+      <button id="bhOk" type="button">知道了</button>
+    </div>
+  </div>
+</div>
 
 <script>
 /* ---------- 开机动画：预抠像奶蛙帧序列画在 canvas 上（透明、干净、无 video 控件），点按任意处关闭 ---------- */
@@ -1062,7 +1100,43 @@ function wsStop(){ Net.wsOn=false; if(Net.ws){ try{Net.ws.close();}catch(e){} Ne
 /* ---------------- Web Bluetooth ---------------- */
 function bleSupported(){ return !!(navigator.bluetooth); }
 
+/* 这个浏览器没有 Web Bluetooth（大多是 App 内置浏览器、国产手机自带浏览器、
+   iOS 上的任何浏览器）。这个接口是浏览器自带的，网页补不出来，所以这里
+   不做“点了没反应”，而是把两条可行路线摆出来：热点页（通用）或换 Chrome/Edge。 */
+function bleHelpShow(){
+  const ua=navigator.userAgent||'';
+  const inApp=/Doubao|MicroMessenger|QQ\/|Weibo|Alipay|baiduboxapp|aweme|NewsArticle|Kwai|Bytedance/i.test(ua);
+  let who='当前浏览器';
+  if(/Doubao/i.test(ua)) who='豆包内置浏览器';
+  else if(/MicroMessenger/i.test(ua)) who='微信内置浏览器';
+  else if(/QQ\//i.test(ua)) who='QQ 内置浏览器';
+  else if(/baiduboxapp/i.test(ua)) who='百度 App 内置浏览器';
+  else if(/Weibo/i.test(ua)) who='微博内置浏览器';
+  else if(/HuaweiBrowser/i.test(ua)) who='华为浏览器';
+  else if(/MiuiBrowser|XiaoMi/i.test(ua)) who='小米浏览器';
+  else if(/HeyTapBrowser/i.test(ua)) who='OPPO 浏览器';
+  else if(/vivoBrowser|Vivo/i.test(ua)) who='vivo 浏览器';
+  else if(/UCBrowser/i.test(ua)) who='UC 浏览器';
+  else if(/Quark/i.test(ua)) who='夸克浏览器';
+  else if(/Firefox/i.test(ua)) who='Firefox';
+  else if(/CriOS|FxiOS/i.test(ua)) who='iOS 上的 Chrome / Firefox（底层受限）';
+  else if(/iPhone|iPad|iPod/i.test(ua)) who='iPhone / iPad 上的浏览器';
+  else if(/Safari/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua)) who='Safari';
+  const w=document.getElementById('bhWho');
+  if(w) w.textContent=who+' 没有提供 Web Bluetooth 接口，所以在这个浏览器里连不上蓝牙。';
+  const t=document.getElementById('bhTip');
+  if(t){
+    if(inApp){ t.textContent='你是从 App 里点进来的：点右上角「⋯ / 分享」→「在浏览器中打开」，用手机自带的浏览器再试（能不能行取决于自带浏览器是否支持，不行就走 ①）。'; t.classList.add('show'); }
+    else if(/iPhone|iPad|iPod|CriOS|FxiOS/i.test(ua)){ t.textContent='iPhone 上所有浏览器都不支持 Web Bluetooth，请直接用方案 ①。'; t.classList.add('show'); }
+    else { t.classList.remove('show'); }
+  }
+  const box=document.getElementById('bleHelp');
+  if(box) box.classList.add('show');
+  log('er','当前浏览器没有 Web Bluetooth（'+who+'），已弹出替代方案提示');
+}
+
 function bleClick(){
+  if(!bleSupported()){ bleHelpShow(); return; }
   if(Net.kind==='ble' && Net.ready){                       /* 已连：点一下断开 */
     if(Net.dev){ try{Net.dev.gatt.disconnect();}catch(e){} }
     bleLost(); log('sy','已断开蓝牙');
@@ -1072,11 +1146,7 @@ function bleClick(){
 }
 
 async function bleConnect(){
-  if(!bleSupported()){
-    log('er','这个浏览器没有 Web Bluetooth：iOS（所有浏览器）、火狐、Safari 都不支持，用安卓 Chrome 或电脑版 Chrome/Edge');
-    alert('当前浏览器不支持 Web Bluetooth。\n安卓请用 Chrome，电脑请用 Chrome / Edge。');
-    return;
-  }
+  if(!bleSupported()){ bleHelpShow(); return; }
   try{
     log('sy','正在搜索蓝牙设备，请在弹窗里选 MIDI-Keyboard…');
     const dev=await navigator.bluetooth.requestDevice({
@@ -1119,6 +1189,7 @@ function bleRx(ev){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接';
   log('er','蓝牙断开（手机息屏、走远、切后台都会断），点「蓝牙」重连');
 }
 
@@ -1979,12 +2050,32 @@ buildFrogs(); buildKeys(); buildInstGrid(); syncParams(); setDot('dStm',null);
 const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|localhost$)/.test(location.hostname||'');
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
-  setDot('dWifi',false);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接';
+  setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=bleSupported()?'未连接':'仅热点';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
+  if(!bleSupported()) log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）');
 }
 
 document.getElementById('btnBle').addEventListener('click',bleClick);
+/* 引导面板的两个按钮：复制链接（剪贴板 API 不可用时退回复选区）、关闭 */
+(function(){
+  const ok=document.getElementById('bhOk'), cp=document.getElementById('bhCopy'), box=document.getElementById('bleHelp');
+  if(ok) ok.addEventListener('click',function(){ if(box) box.classList.remove('show'); });
+  if(box) box.addEventListener('click',function(e){ if(e.target===box) box.classList.remove('show'); });
+  if(cp) cp.addEventListener('click',function(){
+    const url=location.href;
+    const done=function(){ cp.textContent='已复制 ✓'; setTimeout(function(){ cp.textContent='复制本页链接'; },1800); };
+    const fallback=function(){
+      const ta=document.createElement('textarea'); ta.value=url; ta.style.position='fixed'; ta.style.opacity='0';
+      document.body.appendChild(ta); ta.select();
+      let good=false; try{ good=document.execCommand('copy'); }catch(e){}
+      document.body.removeChild(ta);
+      if(good) done(); else { prompt('长按复制本页链接：', url); }
+    };
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, fallback);
+    else fallback();
+  });
+})();
 
 setInterval(function(){ if(listenBusy) return; if(!Net.ready){ setDot('dStm',null); return; } if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
 setInterval(function(){ if(mp3Playing) pollMp3(); },5000);
