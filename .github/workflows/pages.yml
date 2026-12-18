@@ -1,0 +1,41 @@
+# 把 ESP32\web 这份网页直接发布到 GitHub Pages（https://a-egg-and-a-box.github.io/MIDI_Keyboard/）
+#
+# 为什么单独开一个工作流：
+#   · 网页的唯一真源是 ESP32/web/index.html（改完还要跑 gen_web_page.ps1 同步进固件），
+#     复制一份到 docs/ 迟早会和真源对不上，所以用 Actions 直接从 ESP32/web 发布。
+#   · Pages 的地址是 HTTPS，正好满足 Web Bluetooth 的安全上下文要求；
+#     https 页面里不能再连板子的 ws://192.168.4.1（混合内容会被浏览器拦），
+#     所以线上这份走「点右上角蓝牙」那条路，本地热点页仍走 WebSocket，两边共用同一份 HTML。
+name: Deploy web console to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ESP32/web/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ESP32/web
+      - id: deployment
+        uses: actions/deploy-pages@v4
