@@ -64,6 +64,10 @@ body::before{
 .lamp.err i{background:var(--tongue);box-shadow:0 0 0 2px rgba(255,77,77,.28)}
 .lamp.wait i{background:#E8A33D;box-shadow:0 0 0 2px rgba(232,163,61,.32)}
 .lamp.on{color:var(--ink);background:var(--frog-soft)}
+/* 蓝牙连接按钮：跟状态灯同款外形，但它是可点的 */
+button.lamp{font-family:inherit;cursor:pointer;appearance:none}
+button.lamp:active{transform:translateY(1px)}
+button.lamp.on{color:var(--ink)}
 @media (max-width:400px){.lamp{padding:4px 7px;gap:4px;font-size:10.5px}.lamps{gap:4px}.brand{font-size:15px}}
 
 /* ---------- Tab ---------- */
@@ -418,6 +422,7 @@ details li{margin:5px 0}
     <div>奶蛙 MIDI 键盘<small class="codetxt" id="netChip">192.168.4.1</small></div>
   </div>
   <div class="lamps">
+    <button class="lamp" id="btnBle" title="用蓝牙连接板子"><i></i>蓝牙</button>
     <div class="lamp" id="dWifi"><i></i>WiFi</div>
     <div class="lamp" id="dWs"><i></i>连接</div>
     <div class="lamp" id="dStm"><i></i>STM32</div>
@@ -981,15 +986,50 @@ function clearLog(){ logBox.innerHTML=''; }
 function setDot(id,ok){ const el=document.getElementById(id); if(!el) return; el.classList.toggle('on',ok===true); el.classList.toggle('err',ok===false); el.classList.toggle('wait',ok===null); }
 
 /* =========================================================================
- *  WebSocket
+ *  传输层：WebSocket（板子热点） / Web Bluetooth（BLE）
+ *
+ *  上层只认三个口子，换传输方式不用动任何业务代码：
+ *    Net.ready   是否已连上
+ *    Net.send(u8) 发一帧，内部自己分片
+ *    Net.kind    'ws' | 'ble' | 'none'
+ *
+ *  两种传输都是「字节流」：帧仍是原来那套 A5 5A 帧，收到的字节逐个喂给
+ *  feed()，所以 BLE 的 MTU 分片对解析层完全透明 —— 不需要再加一层解包协议。
+ *
+ *  什么时候用哪个：
+ *    · 页面由板子自己提供（http://192.168.4.1）→ 自动连 WebSocket，和以前一样
+ *    · 页面挂在公网（https://…，GitHub Pages）→ 不再自动连，等用户点「蓝牙」
+ *      按钮（https 页面里连 ws:// 会被浏览器按混合内容拦掉，这是硬规矩）
  * ======================================================================= */
-let ws=null,wsReady=false,retry=0;
-function connect(){
+const BLE_SVC='6e400001-b5a3-f393-e0a9-e50e24dcca9e';   /* Nordic UART Service */
+const BLE_RX ='6e400002-b5a3-f393-e0a9-e50e24dcca9e';   /* 写：网页 → 板子 */
+const BLE_TX ='6e400003-b5a3-f393-e0a9-e50e24dcca9e';   /* 通知：板子 → 网页 */
+
+const Net={
+  kind:'none', ready:false,
+  ws:null, wsOn:false,                    /* wsOn：允许 WebSocket 自动重连 */
+  dev:null, chRx:null, chTx:null,         /* BLE：设备 / 写特征 / 通知特征 */
+  mtu:244, q:[], busy:false,
+  retry:0
+};
+
+/* ---------------- WebSocket ---------------- */
+function wsConnect(){
+  if(!Net.wsOn) return;
   const host=location.hostname||'192.168.4.1';
-  ws=new WebSocket('ws://'+host+':81/');
-  ws.binaryType='arraybuffer';
-  ws.onopen=function(){ wsReady=true;retry=0;lastRxTs=Date.now();setDot('dWs',true);setDot('dStm',null);log('tx','WebSocket 已连接 → '+host+':81');sendHello(); };
-  ws.onclose=function(){ wsReady=false;setDot('dWs',false);setDot('dStm',null);retry=Math.min(retry+1,6);const w=400*retry;log('er','WebSocket 断开，'+w+'ms 后重连');setTimeout(connect,w); };
+  const ws=new WebSocket('ws://'+host+':81/');
+  Net.ws=ws; ws.binaryType='arraybuffer';
+  ws.onopen=function(){
+    Net.kind='ws'; Net.ready=true; Net.retry=0; lastRxTs=Date.now();
+    setDot('dWs',true); setDot('dStm',null);
+    log('tx','WebSocket 已连接 → '+host+':81'); sendHello();
+  };
+  ws.onclose=function(){
+    Net.ready=false; setDot('dWs',false); setDot('dStm',null);
+    if(!Net.wsOn) return;
+    Net.retry=Math.min(Net.retry+1,6); const w=400*Net.retry;
+    log('er','WebSocket 断开，'+w+'ms 后重连'); setTimeout(wsConnect,w);
+  };
   ws.onerror=function(){};
   ws.onmessage=function(ev){
     if(ev.data instanceof ArrayBuffer){ feed(new Uint8Array(ev.data)); return; }
@@ -1000,7 +1040,113 @@ function connect(){
     }catch(e){}
   };
 }
-function send(bytes){ if(!wsReady){ log('er','还没连上，发送被丢弃'); return false; } ws.send(bytes); return true; }
+/* 保留旧名字：页面各处和启动流程都还在调 connect() */
+function connect(){ Net.wsOn=true; wsConnect(); }
+function wsStop(){ Net.wsOn=false; if(Net.ws){ try{Net.ws.close();}catch(e){} Net.ws=null; } }
+
+/* ---------------- Web Bluetooth ---------------- */
+function bleSupported(){ return !!(navigator.bluetooth); }
+
+function bleClick(){
+  if(Net.kind==='ble' && Net.ready){                       /* 已连：点一下断开 */
+    if(Net.dev){ try{Net.dev.gatt.disconnect();}catch(e){} }
+    bleLost(); log('sy','已断开蓝牙');
+    return;
+  }
+  bleConnect();
+}
+
+async function bleConnect(){
+  if(!bleSupported()){
+    log('er','这个浏览器没有 Web Bluetooth：iOS（所有浏览器）、火狐、Safari 都不支持，用安卓 Chrome 或电脑版 Chrome/Edge');
+    alert('当前浏览器不支持 Web Bluetooth。\n安卓请用 Chrome，电脑请用 Chrome / Edge。');
+    return;
+  }
+  try{
+    log('sy','正在搜索蓝牙设备，请在弹窗里选 MIDI-Keyboard…');
+    const dev=await navigator.bluetooth.requestDevice({
+      filters:[{namePrefix:'MIDI'}],
+      optionalServices:[BLE_SVC]
+    });
+    wsStop();                                   /* 蓝牙优先，把 WiFi 那条关掉 */
+    await bleAttach(dev);
+  }catch(e){
+    log('er','蓝牙连接取消或失败：'+(e&&e.message?e.message:e));
+  }
+}
+
+async function bleAttach(dev){
+  Net.dev=dev;
+  dev.removeEventListener('gattserverdisconnected',bleLost);
+  dev.addEventListener('gattserverdisconnected',bleLost);
+
+  const server=await dev.gatt.connect();
+  const svc=await server.getPrimaryService(BLE_SVC);
+  Net.chRx=await svc.getCharacteristic(BLE_RX);
+  Net.chTx=await svc.getCharacteristic(BLE_TX);
+
+  Net.chTx.removeEventListener('characteristicvaluechanged',bleRx);
+  Net.chTx.addEventListener('characteristicvaluechanged',bleRx);
+  await Net.chTx.startNotifications();
+
+  Net.kind='ble'; Net.ready=true; Net.retry=0; Net.mtu=244; Net.q.length=0;
+  lastRxTs=Date.now();
+  setDot('dWs',true); setDot('dStm',null);
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE';
+  log('tx','蓝牙已连接 → '+(dev.name||dev.id));
+  bleRun(); sendHello();
+}
+
+function bleRx(ev){
+  const dv=ev.target.value;
+  feed(new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength));
+}
+
+function bleLost(){
+  Net.ready=false; setDot('dWs',false); setDot('dStm',null);
+  log('er','蓝牙断开（手机息屏、走远、切后台都会断），点「蓝牙」重连');
+}
+
+/* 一帧拆成 MTU-3 的小包发出去；包太长就先降到 20 字节再重发这一段 */
+function bleSend(bytes){
+  Net.q.push(bytes);
+  while(Net.q.length>64) Net.q.shift();        /* 堆太多说明链路堵了，丢最老的 */
+  bleRun();
+  return true;
+}
+
+async function bleRun(){
+  if(Net.busy || !Net.chRx) return;
+  Net.busy=true;
+  try{
+    while(Net.q.length && Net.ready){
+      const b=Net.q.shift();
+      let off=0;
+      while(off<b.length){
+        const n=Math.min(Net.mtu, b.length-off);
+        const cs=b.subarray(off, off+n);
+        try{
+          if(Net.chRx.writeValueWithoutResponse) await Net.chRx.writeValueWithoutResponse(cs);
+          else await Net.chRx.writeValue(cs);
+          off+=n;
+        }catch(e){
+          if(Net.mtu>20){ Net.mtu=20; log('sy','蓝牙单包太长，降到 20 字节重发'); continue; }
+          throw e;
+        }
+      }
+    }
+  }catch(e){
+    log('er','蓝牙发送失败：'+(e&&e.message?e.message:e));
+  }
+  Net.busy=false;
+}
+
+/* ---------------- 统一出口 ---------------- */
+function send(bytes){
+  if(!Net.ready){ log('er','还没连上，发送被丢弃'); return false; }
+  if(Net.kind==='ble') return bleSend(bytes);
+  try{ Net.ws.send(bytes); return true; }catch(e){ log('er','发送失败：'+e); return false; }
+}
 function sendHello(){ if(send(build(0x0B,[]))) log('tx','HELLO'); }
 function sendParam(id,v){ if(send(build(0x03,[id,v]))) log('tx','PARAM_SET #'+id+'='+v); }
 function sendKeyNote(idx,vel,on){ send(build(0x07,[idx,vel,on?1:0])); }
@@ -1811,14 +1957,28 @@ document.addEventListener('click',function(e){
 /* =========================================================================
  *  启动
  * ======================================================================= */
-buildFrogs(); buildKeys(); buildInstGrid(); syncParams(); setDot('dWifi',true); setDot('dStm',null); connect();
-loadSongs(); loadMp3();
+buildFrogs(); buildKeys(); buildInstGrid(); syncParams(); setDot('dStm',null);
 
-setInterval(function(){ if(listenBusy) return; if(!wsReady){ setDot('dStm',null); return; } if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
+/* 从 /api 拿曲库和 MP3 列表：只有页面由板子自己提供时才有意义，
+   挂在公网（GitHub Pages）上这些接口不存在，直接跳过，免得日志一屏红。 */
+const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|localhost$)/.test(location.hostname||'');
+if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
+else{
+  setDot('dWifi',false);
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接';
+  log('sy','线上页面：点右上角「蓝牙」连接板子');
+}
+
+document.getElementById('btnBle').addEventListener('click',bleClick);
+
+setInterval(function(){ if(listenBusy) return; if(!Net.ready){ setDot('dStm',null); return; } if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
 setInterval(function(){ if(mp3Playing) pollMp3(); },5000);
-window.addEventListener('beforeunload',function(){ if(ws&&wsReady) ws.close(); });
+window.addEventListener('beforeunload',function(){
+  wsStop();
+  if(Net.dev){ try{Net.dev.gatt.disconnect();}catch(e){} }
+});
 
-log('sy','页面已加载，正在连接 WebSocket…');
+log('sy', ON_LOCAL ? '页面已加载，正在连接 WebSocket…' : '页面已加载（线上模式，蓝牙待连接）');
 </script>
 </body>
 </html>
