@@ -1116,14 +1116,17 @@ function bleHelpShow(){
   else if(/MiuiBrowser|XiaoMi/i.test(ua)) who='小米浏览器';
   else if(/HeyTapBrowser/i.test(ua)) who='OPPO 浏览器';
   else if(/vivoBrowser|Vivo/i.test(ua)) who='vivo 浏览器';
-  else if(/UCBrowser/i.test(ua)) who='UC 浏览器';
+  else if(/MQQBrowser/i.test(ua)) who='QQ 浏览器（X5 内核）';
+  else if(/UCBrowser/i.test(ua)) who='UC 浏览器（多为 X5 内核）';
   else if(/Quark/i.test(ua)) who='夸克浏览器';
+  else if(/TBS\//i.test(ua)) who='X5 内核浏览器';
   else if(/Firefox/i.test(ua)) who='Firefox';
   else if(/CriOS|FxiOS/i.test(ua)) who='iOS 上的 Chrome / Firefox（底层受限）';
   else if(/iPhone|iPad|iPod/i.test(ua)) who='iPhone / iPad 上的浏览器';
   else if(/Safari/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua)) who='Safari';
+  if(/wv\)/i.test(ua) && who==='当前浏览器') who='App 内嵌网页（WebView）';
   const w=document.getElementById('bhWho');
-  if(w) w.textContent=who+' 没有提供 Web Bluetooth 接口，所以在这个浏览器里连不上蓝牙。';
+  if(w) w.textContent=who+' 不支持 Web Bluetooth（这个接口是浏览器内核自带的，网页这边补不出来），所以在这个浏览器里连不上蓝牙。';
   const t=document.getElementById('bhTip');
   if(t){
     if(inApp){ t.textContent='你是从 App 里点进来的：点右上角「⋯ / 分享」→「在浏览器中打开」，用手机自带的浏览器再试（能不能行取决于自带浏览器是否支持，不行就走 ①）。'; t.classList.add('show'); }
@@ -1132,7 +1135,7 @@ function bleHelpShow(){
   }
   const box=document.getElementById('bleHelp');
   if(box) box.classList.add('show');
-  log('er','当前浏览器没有 Web Bluetooth（'+who+'），已弹出替代方案提示');
+  log('er','当前浏览器不支持 Web Bluetooth（'+who+'），已弹出替代方案提示');
 }
 
 function bleClick(){
@@ -1156,7 +1159,13 @@ async function bleConnect(){
     wsStop();                                   /* 蓝牙优先，把 WiFi 那条关掉 */
     await bleAttach(dev);
   }catch(e){
-    log('er','蓝牙连接取消或失败：'+(e&&e.message?e.message:e));
+    const msg=(e&&e.message)?e.message:String(e);
+    /* 有些浏览器/内核（X5 内核的 UC、夸克、QQ 浏览器，App 内嵌 WebView 等）
+       挂着 navigator.bluetooth 这个壳，但 requestDevice 一调就抛
+       “Web Bluetooth is not supported on this platform.” —— 等于没有。
+       这种情况不要只打一行红字，直接把替代方案面板弹出来。 */
+    if(/not supported on this platform|not supported|not available/i.test(msg)){ bleHelpShow(); return; }
+    log('er','蓝牙连接取消或失败：'+msg);
   }
 }
 
