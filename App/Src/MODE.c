@@ -101,11 +101,12 @@ static void showCursor(void)
 	uint8_t settingstate = 0;
 	uint8_t y = 0xFF;
 
-	/* 第 1 页：乐器(0)/八度(12)/大调(24)/音量(36)，底线在下一行位置。
-	   第 4 档音量下面紧跟着状态行，光标让到 47，别压在字上。 */
-	static const uint8_t cur_y1[4] = {12, 24, 36, 47};
-	/* 第 2 页：延音 / 力度，两行。混响/合唱/调制 VS1053 合成器不实现，已删。 */
-	static const uint8_t cur_y2[2] = {12, 24};
+	/* 布局：第 0 行永远是状态栏（待机/弹奏中/音乐中/暂停中/游戏中），
+	   第 1~4 行才是当前旋钮页的 4 个参数。文字行 y = 12/24/36/48，
+	   光标横线画在对应参数行的下方，和旧版"字在上一行、线在这一行"的规律一致。 */
+	static const uint8_t cur_y1[4] = {24, 36, 48, 59};
+	/* 第 2 页：延音 / 力度 / 混响 / EarSpeaker，四行 */
+	static const uint8_t cur_y2[4] = {24, 36, 48, 59};
 
 	if (active_page == 1)
 	{
@@ -115,7 +116,7 @@ static void showCursor(void)
 	else if (active_page == 2)
 	{
 		settingstate = (uint8_t)Knob2_settingstate;
-		if (settingstate < 2) y = cur_y2[settingstate];
+		if (settingstate < 4) y = cur_y2[settingstate];
 	}
 
 	if (difftime > 2 * CURSOR_FLASH_INTERVAL)
@@ -128,62 +129,73 @@ static void showCursor(void)
 	}
 }
 
-/* 第 1 页最后一行，留给"正在发生的事"：
-   放曲子时是进度，弹琴时是刚按下的音名。
-   网页那边对应的是屏幕卡的进度条和琴键的亮灯 —— 同一份信息，两种显示。 */
-static void OLED_StatusLine(uint8_t y)
+/* 顶部状态栏（y=0，常驻）：OLED 和网页 OLED 镜像显示的是同一行字。
+   优先级在 Link_AppState() 里定：游戏 > 音乐 > 暂停 > 弹奏 > 待机。 */
+static void OLED_StatusBar(void)
 {
-	char str[24];
+	char str[28];
+	uint8_t lvl = 0;
+	uint8_t app = Link_AppState(&lvl);
 
-	if (player_state == 1)
+	switch (app)
 	{
-		sprintf(str, "PLAY  %02d%%", player_progress);
-		OLED_PrintASCIIString(0, y, str, &afont12x6, OLED_COLOR_NORMAL);
+	case LINK_APP_GAME:
+		if (lvl > 0) sprintf(str, "游戏中 关%d", (int)lvl);
+		else         sprintf(str, "游戏中");
+		break;
+	case LINK_APP_MUSIC:
+		sprintf(str, "音乐中");
+		break;
+	case LINK_APP_PAUSE:
+		sprintf(str, "暂停中");
+		break;
+	case LINK_APP_PLAY:
+		if (MIDI_LastNote != 0xFF) sprintf(str, "弹奏中 %s", MIDI_NoteName(MIDI_LastNote));
+		else                       sprintf(str, "弹奏中");
+		break;
+	default:
+		sprintf(str, "待机");
+		break;
 	}
-	else if (player_state == 2)
-	{
-		sprintf(str, "PAUSE %02d%%", player_progress);
-		OLED_PrintASCIIString(0, y, str, &afont12x6, OLED_COLOR_NORMAL);
-	}
-	else if (MIDI_LastNote != 0xFF)
-	{
-		sprintf(str, "音:%s", MIDI_NoteName(MIDI_LastNote));
-		OLED_PrintString(0, y, str, &font12x12, OLED_COLOR_NORMAL);
-	}
+	OLED_PrintString(0, 0, str, &font12x12, OLED_COLOR_NORMAL);
 }
 
-/* 编码器 1 的四行（乐器 / 八度 / 大调 / 音量）+ 状态行
-   音量是第 4 档，旋钮能转、网页也能拖，两边都落到 MIDI_SetVolume，
-   所以这一行显示的和网页滑块是同一个数。 */
+/* 编码器 1 的四行（乐器 / 八度 / 大调 / 音量），排在状态栏下面 y=12~48 */
 static void OLED_Page1(void)
 {
 	char str[50];
 
-	OLED_PrintString(0, 0, "乐器:", &font12x12, OLED_COLOR_NORMAL);
-	OLED_PrintString(36, 0, Instrument_Collection[(uint8_t)MIDI_Param->Instrument_Index], &font12x12, OLED_COLOR_NORMAL);
+	OLED_PrintString(0, 12, "乐器:", &font12x12, OLED_COLOR_NORMAL);
+	OLED_PrintString(36, 12, Instrument_Collection[(uint8_t)MIDI_Param->Instrument_Index], &font12x12, OLED_COLOR_NORMAL);
 
 	sprintf(str, "八度:%d(%s)", MIDI_Param->Octave_Index, Octave_Name[MIDI_Param->Octave_Index]);
-	OLED_PrintString(0, 12, str, &font12x12, OLED_COLOR_NORMAL);
-
-	sprintf(str, "大调:%s大调", Major_Name_Collection[(uint8_t)MIDI_Param->Major_Index]);
 	OLED_PrintString(0, 24, str, &font12x12, OLED_COLOR_NORMAL);
 
-	sprintf(str, "音量:%d", MIDI_Param->Volume);
+	sprintf(str, "大调:%s大调", Major_Name_Collection[(uint8_t)MIDI_Param->Major_Index]);
 	OLED_PrintString(0, 36, str, &font12x12, OLED_COLOR_NORMAL);
 
-	OLED_StatusLine(48);
+	sprintf(str, "音量:%d", MIDI_Param->Volume);
+	OLED_PrintString(0, 48, str, &font12x12, OLED_COLOR_NORMAL);
 }
 
-/* 编码器 2 的两行：延音 / 力度 */
+/* 编码器 2 的四行：延音 / 力度 / 混响 / EarSpeaker */
 static void OLED_Page2(void)
 {
 	char str[50];
+	static const char *Ear_Name[4] = { "关", "最少", "正常", "强悍" };
 
-	sprintf(str, "延音踏板:%d", MIDI_Param->DamperPedal_state);
-	OLED_PrintString(0, 0, str, &font12x12, OLED_COLOR_NORMAL);
+	sprintf(str, "延音踏板:%s", (MIDI_Param->DamperPedal_state == Open) ? "开" : "关");
+	OLED_PrintString(0, 12, str, &font12x12, OLED_COLOR_NORMAL);
 
 	sprintf(str, "力度:%d", MIDI_Param->Expression);
-	OLED_PrintString(0, 12, str, &font12x12, OLED_COLOR_NORMAL);
+	OLED_PrintString(0, 24, str, &font12x12, OLED_COLOR_NORMAL);
+
+	if (MIDI_Param->Reverb == 0) sprintf(str, "混响:关");
+	else                         sprintf(str, "混响:%d", MIDI_Param->Reverb);
+	OLED_PrintString(0, 36, str, &font12x12, OLED_COLOR_NORMAL);
+
+	sprintf(str, "音效:%s", Ear_Name[(uint8_t)MIDI_Param->EarSpeaker & 3]);
+	OLED_PrintString(0, 48, str, &font12x12, OLED_COLOR_NORMAL);
 }
 
 void OLED_Param_Update(void)
@@ -193,6 +205,8 @@ void OLED_Param_Update(void)
 		return;
 	}
 
+	/* 状态栏永远在第 0 行，下面 4 行跟着旋钮页走 */
+	OLED_StatusBar();
 	if (active_page == 1)
 	{
 		OLED_Page1();

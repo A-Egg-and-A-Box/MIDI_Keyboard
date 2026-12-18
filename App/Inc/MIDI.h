@@ -28,9 +28,9 @@ typedef struct{
 	DamperPedal_State DamperPedal_state;
 	//通道是否开启调制轮音效
 	signed short Modulation;
-	//通道的混响效果为多少
+	//通道的混响效果为多少 / 混响房间大小：0=关，1~15=VS1053 config1 房间大小
 	signed short Reverb;
-	//通道的合唱效果为多少
+	//通道的合唱效果（VS1053 不支持，保留字段兼容协议）
 	signed short Chorus;
 	//通道的表情(音量)为多少
 	signed short Expression;
@@ -38,6 +38,8 @@ typedef struct{
 	   和网页那根「音量」滑块是同一个值：网页改它，旋钮也改它，
 	   谁改完都上报一条 PARAM_RPT，两边和 OLED 都跟着变。 */
 	signed short Volume;
+	//EarSpeaker 空间效果：0关 1最少 2正常 3强悍
+	signed short EarSpeaker;
 }MIDI_Parameters;
 
 /* 两个旋钮的"当前设置档位"状态:由 MIDI.c 的旋钮回调写入,UI 层(MODE.c)只读 */
@@ -50,7 +52,9 @@ typedef enum{
 
 typedef enum{
 	DamperPedal_setting = 0,
-	Expression_setting        /* 第 2 档：弹奏力度（原表情）。混响/合唱/调制 VS1053 合成器不实现，已删 */
+	Expression_setting,       /* 第 2 档：弹奏力度（原表情） */
+	Reverb_setting,           /* 第 3 档：混响房间大小 0~15 */
+	EarSpeaker_setting        /* 第 4 档：EarSpeaker 空间效果 0~3 */
 }Knob2_SettingState;
 
 extern Knob1_SettingState Knob1_settingstate;  //旋钮1当前设置档位
@@ -75,6 +79,10 @@ const char* MIDI_NoteName(uint8_t note);
 /* 改总音量：写 SCI_VOL、同步网页滑块、更新 OLED 那一行。
    旋钮和网页都走这一个入口，保证只有一份真值。 */
 void MIDI_SetVolume(uint8_t vol);
+/* 混响房间大小（0=关 1~15）与 EarSpeaker 空间效果（0~3）：
+   旋钮 2 第 3/4 档和网页滑块共用，写参数 + 写芯片 + 回 PARAM_RPT。 */
+void MIDI_SetReverb(uint8_t room);
+void MIDI_SetEarSpeaker(uint8_t mode);
 
 void onKnob1Pressed();
 void onKnob2Pressed();

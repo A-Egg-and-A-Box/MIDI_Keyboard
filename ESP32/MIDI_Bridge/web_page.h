@@ -217,7 +217,6 @@ button.lamp.on{color:var(--ink)}
 .scrrow{position:relative;display:flex;align-items:baseline;gap:10px;padding-right:44px}
 #scrName{font-size:19px;font-weight:800;letter-spacing:1px;color:var(--frog)}
 #scrPage{margin-left:auto;font-size:11px;color:var(--ink-mute);font-variant-numeric:tabular-nums}
-#scrHint{position:relative;font-size:12.5px;color:#CFC4AE;margin-top:7px;line-height:1.55}
 .scrline{height:1px;background:linear-gradient(to right,var(--frog),transparent);opacity:.6;margin:11px 0 9px}
 .bar{height:7px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden;position:relative}
 .bar > i{display:block;height:100%;width:0;border-radius:99px;
@@ -451,6 +450,29 @@ details li{margin:5px 0}
 #bleHelp button{flex:1;appearance:none;font-family:inherit;font-size:13px;font-weight:700;padding:9px 8px;border:2px solid var(--ink);border-radius:999px;background:var(--frog);color:var(--ink);cursor:pointer}
 #bleHelp button.ghost{background:var(--card)}
 #bleHelp button:active{transform:translateY(1px)}
+
+/* ---------- OLED 镜像里的参数行（和板子 OLED 逐行对应） ---------- */
+.scrlines{position:relative;font-size:12.5px;color:#CFC4AE;line-height:1.75;margin-top:8px;font-family:var(--f-mono)}
+.scrlines .cur{color:var(--frog);font-weight:700}
+/* ---------- 乐器分类 chips ---------- */
+.instcats{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 9px;margin:0 -2px;-webkit-overflow-scrolling:touch}
+.instcats button{flex:none;appearance:none;border:1.5px solid var(--ink);background:var(--card);color:var(--ink-soft);
+  font:inherit;font-size:12px;font-weight:800;padding:4px 12px;border-radius:999px;cursor:pointer}
+.instcats button.on{background:var(--frog);color:var(--ink);box-shadow:0 2px 0 var(--ink)}
+/* ---------- 旋律跟弹 ---------- */
+.songchips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.songchips button{appearance:none;border:1.5px solid var(--ink);background:var(--card);border-radius:999px;
+  padding:5px 12px;font:inherit;font-size:12.5px;font-weight:800;cursor:pointer;color:var(--ink)}
+.songchips button.on{background:var(--frog);box-shadow:0 2px 0 var(--ink)}
+#mNow{font-size:40px;font-weight:900;letter-spacing:2px;color:var(--ink);line-height:1.15}
+.melody-strip{display:flex;gap:6px;overflow-x:auto;padding:8px 2px;margin-top:12px;-webkit-overflow-scrolling:touch}
+.mnote{flex:none;min-width:42px;padding:6px 8px;border-radius:10px;border:2px solid var(--ink);background:var(--card);
+  text-align:center;font-size:12px;font-weight:800;line-height:1.3;transition:.12s}
+.mnote s{display:block;text-decoration:none;font-size:9.5px;color:var(--ink-mute);font-weight:600}
+.mnote.cur{background:var(--frog);transform:scale(1.1);box-shadow:0 2px 0 var(--ink)}
+.mnote.ok{background:#E9F6E4;color:#2F7D43;border-color:#2F7D43}
+.mnote.bad{background:#FBDDDD;color:#D93A3A;border-color:#D93A3A}
+.key.hintkey{background:var(--frog-soft);box-shadow:0 4px 0 var(--ink),0 0 0 3px var(--frog-deep);animation:hitpop .9s ease infinite}
 </style>
 </head>
 <body>
@@ -496,7 +518,7 @@ details li{margin:5px 0}
   </div>
 
   <div class="card">
-    <h2>屏幕<em>OLED 镜像</em></h2>
+    <h2>屏幕<em>OLED 同屏</em></h2>
     <div class="screen">
       <div class="glow"></div>
       <div class="scrrow">
@@ -504,13 +526,13 @@ details li{margin:5px 0}
         <div id="scrPage"></div>
       </div>
       <div class="scrline"></div>
-      <div id="scrHint">等 STM32 上报界面…</div>
+      <div id="scrLines" class="scrlines"><div>等 STM32 上报界面…</div></div>
       <div id="scrProgWrap" style="display:none;margin-top:11px">
         <div class="bar"><i id="scrProg"></i></div>
       </div>
       <img class="fv fv-peek" data-frog="奶蛋" alt="">
     </div>
-    <div class="hint">屏上显示的就是板子 OLED 那一屏。放曲子时这里出进度，弹琴时这里出刚按的音名。</div>
+    <div class="hint">上面这几行就是板子 OLED 那一屏：<b>第 1 行永远是当前状态</b>（待机 / 弹奏中 / 音乐中 / 暂停中 / 游戏中），下面 4 行是当前旋钮页的参数（旋钮 1 页：乐器·八度·大调·音量；旋钮 2 页：延音·力度·混响·音效）。放曲子时这里还会出进度条。</div>
   </div>
 
   <div class="card">
@@ -522,16 +544,18 @@ details li{margin:5px 0}
   <div class="card">
     <h2>参数<em>和旋钮双向同步</em><img class="fv fv-h2 fv-pump" data-frog="奶格玛" alt=""></h2>
     <div class="grp">旋钮 1 页 · 音色 · 音域 · 音量</div>
-    <div class="row"><label>乐器</label><input type="range" id="sIns" min="0" max="127" value="0"><span class="val" id="vIns">1 大钢琴</span></div>
+    <div class="row"><label>乐器</label><button class="btn sm" id="bInsGo" style="justify-self:start">去乐器页选 ▸</button><span class="val" id="vIns">1 大钢琴</span></div>
     <div class="row"><label>八度</label><input type="range" id="sOct" min="1" max="7" value="5"><span class="val" id="vOct">5 (C4)</span></div>
     <div class="row"><label>大调</label><input type="range" id="sMaj" min="0" max="11" value="0"><span class="val" id="vMaj">C 大调</span></div>
     <div class="row"><label>音量</label><input type="range" id="sVol" min="0" max="127" value="125"><span class="val" id="vVol">125</span></div>
-    <div class="warnbox">音量是芯片级总音量（SCI_VOL），<b>旋钮 1 转到第 4 档也能调</b>，两边改的是同一个值。</div>
+    <div class="warnbox">音量是芯片级总音量（SCI_VOL），<b>旋钮 1 转到第 4 档也能调</b>，两边改的是同一个值。乐器换成点「去『乐器』页选」：分类 + 搜索，不用再拖 0~127 盲选。</div>
 
     <div class="grp">旋钮 2 页 · 音效</div>
     <div class="row"><label>延音</label><button class="sw" id="bDam">关闭</button><span class="val" id="vDam">关闭</span></div>
     <div class="row"><label>力度</label><input type="range" id="sExp" min="0" max="127" value="100"><span class="val" id="vExp">100</span></div>
-    <div class="hint">力度 = 按键触键轻重（NoteOn 音量），越大越响。混响/合唱/调制 VS1053 内置合成器不实现，已从界面移除。</div>
+    <div class="row"><label>混响</label><input type="range" id="sRev" min="0" max="15" value="0"><span class="val" id="vRev">关</span></div>
+    <div class="row"><label>音效</label><input type="range" id="sEar" min="0" max="3" value="3"><span class="val" id="vEar">强悍</span></div>
+    <div class="hint">力度 = 按键触键轻重（NoteOn 音量），越大越响。混响 = VS1053 混响房间大小（0 关，1~15 越大越空）；音效 = EarSpeaker 空间效果（关 / 最少 / 正常 / 强悍）。这两项和旋钮 2 的第 3、4 档是同一个值。</div>
   </div>
 
 </div>
@@ -654,12 +678,30 @@ details li{margin:5px 0}
     <div class="hint">喇叭先响几个音（第 1 关 1 个，往后越来越多，到 5 个和弦），听完把听到的音按出来；按错或超时本关重来。下面格子可以点来试听。</div>
   </div>
 
+  <div class="card">
+    <h2>旋律跟弹<em>小星星 · 两只老虎 · 生日快乐</em><img class="fv fv-h2 fv-hop" data-frog="奶跳蛙" alt=""></h2>
+    <div class="songchips" id="gmSongs"></div>
+    <div class="gamebar">
+      <div class="seg" id="gmSpeed"><button data-d="slow" class="on">慢</button><button data-d="mid">中</button><button data-d="fast">快</button></div>
+      <div style="flex:1"></div>
+      <button class="btn ghost" id="bGmDemo">听示范</button>
+      <button class="btn primary" id="bGm">开始</button>
+    </div>
+    <div class="pitch">
+      <div id="mNow">♪</div>
+      <div id="mSub">选一首歌，点「开始」：先听一遍示范，再跟着亮起的键一个个弹</div>
+    </div>
+    <div class="melody-strip" id="mStrip"></div>
+    <div class="hint">每首歌用简谱音级写成「第几格」，按板上键盘、网页琴键、电脑键盘都算。弹对了那一格变绿并自动跳到下一个音；弹错了红一下并提示正确的那一格，不扣分也不重来。开始后板子 OLED 第 1 行会同步显示「游戏中」。</div>
+  </div>
+
 </div>
 
 <!-- ============ 乐器 ============ -->
 <div class="pane" id="pane-inst">
   <div class="card">
-    <h2>乐器<em>128 种 GM 音色，点选即换</em><img class="fv fv-h2 fv-shine" data-frog="奶神" alt=""></h2>
+    <h2>乐器<em>按分类挑，常用的都在第一栏</em><img class="fv fv-h2 fv-shine" data-frog="奶神" alt=""></h2>
+    <div class="instcats" id="instCats"></div>
     <div class="searchwrap">
       <input id="instSearch" class="instsearch" type="text" placeholder="搜索乐器：吉他 / 萨克斯 / 钢琴 / 25">
       <img class="fv fv-cheer" data-frog="奶粉" alt="">
@@ -700,9 +742,9 @@ details li{margin:5px 0}
     </details>
     <details><summary>屏上和网页怎么对应</summary>
       <ul>
-        <li>OLED 第 1 页 = 上面「旋钮 1 页」：乐器、八度、大调、音量，加一行状态。</li>
-        <li>OLED 第 2 页 = 「旋钮 2 页」：延音、力度，两行对位（混响/合唱/调制已删）。</li>
-        <li>OLED 光标那条横线 = 这里标题里的「光标在 第X页 XX」。</li>
+        <li>OLED 第 1 行常驻<b>当前状态</b>：待机 / 弹奏中（带音名）/ 音乐中 / 暂停中 / 游戏中（带关卡）。网页「屏幕」卡的第一行就是它。</li>
+        <li>下面 4 行是当前旋钮页的参数。旋钮 1 页：乐器、八度、大调、音量；旋钮 2 页：延音、力度、混响、音效。</li>
+        <li>网页和 OLED 显示的是 STM32 上报的同一份状态（UI_STATE 帧），旋钮切页、改任何一项两边一起变。</li>
       </ul>
     </details>
     <details><summary>卡住了怎么办</summary>
@@ -839,9 +881,11 @@ const SOF1 = 0xA5, SOF2 = 0x5A, VER = 0x01;
 const T = {
   0x01:'MIDI_RAW',0x02:'NOTE',0x03:'PARAM_SET',0x04:'PARAM_RPT',0x05:'STATE',
   0x07:'KEY_NOTE',0x09:'UI_STATE',0x0A:'PLAYER',0x0B:'HELLO',0x0C:'DIAG',
-  0x0D:'CH_PROG',0x0E:'PANIC',0x7F:'ACK'
+  0x0D:'CH_PROG',0x0E:'PANIC',0x7F:'ACK',0x12:'APP_STATE'
 };
-const P = {INSTRUMENT:0,OCTAVE:1,MAJOR:2,DAMPER:3,MODULATION:4,REVERB:5,CHORUS:6,EXPRESSION:7,VOLUME:8};
+const P = {INSTRUMENT:0,OCTAVE:1,MAJOR:2,DAMPER:3,MODULATION:4,REVERB:5,CHORUS:6,EXPRESSION:7,VOLUME:8,EARSPEAKER:9};
+const EAR_NAMES=['关','最少','正常','强悍'];
+const APP_NAMES=['待机','弹奏中','音乐中','暂停中','游戏中'];
 
 function crc8(b){
   let c=0;
@@ -895,7 +939,7 @@ const INST_NAMES=[
 "121吉他滑弦噪声","122呼吸噪声","123海岸声","124鸟鸣","125电话铃声","126直升机声","127鼓掌声","128枪声"
 ];
 
-let pIns=0,pOct=5,pMaj=0,pVol=125,pDam=0,pExp=100,pRev=0,pCho=0,pMod=0;
+let pIns=0,pOct=5,pMaj=0,pVol=125,pDam=0,pExp=100,pRev=0,pCho=0,pMod=0,pEar=3;
 function noteOf(i){ return 12*pOct + pMaj + SCALE[i]; }
 function noteName(n){ return NOTE_NAMES[n%12] + (Math.floor(n/12)-1); }
 
@@ -961,7 +1005,9 @@ function applyNotes(a){ lastAct=Array.isArray(a)?a:[]; markKeys(); }
  *  收帧
  * ======================================================================= */
 let lastRxTs=0, curPage=1, curCursor=0, curFlags=0, curScreen=0;
-const CURSOR_NAME={1:['乐器','八度','大调','音量'],2:['延音','力度']};
+/* 应用场景 / 游戏关卡 / 当前按住的音：来自 UI_STATE 第 5~7 字节（老固件只有 4 字节时全按默认值） */
+let curApp=0, curLvl=0, curNote=255;
+const CURSOR_NAME={1:['乐器','八度','大调','音量'],2:['延音','力度','混响','音效']};
 const SCR={0:{n:'待机',h:'等 STM32 上报界面…'},8:{n:'弹奏中',h:'按琴键、按板上键盘都能弹'}};
 
 function onFrame(type,pl){
@@ -970,13 +1016,14 @@ function onFrame(type,pl){
   switch(type){
     case 0x04:
       pIns=pl[0];pOct=pl[1];pMaj=pl[2];pDam=pl[3];
-      pMod=pl[4];pRev=pl[5];pCho=pl[6];pExp=pl[7];pVol=pl[8];
+      pMod=pl[4];pRev=pl[5]&15;pCho=pl[6];pExp=pl[7];pVol=pl[8];
+      pEar=pl.length>=10?pl[9]:3;
       syncParams();
       desc='音量='+pVol+' 八度='+pOct+' 大调='+MAJOR_NAMES[pMaj]+' 乐器='+(INST_NAMES[pIns]||pIns);
       break;
     case 0x05: desc='模式='+(pl[0]===0x21?'仅弹奏':'0x'+pl[0].toString(16)); break;
     case 0x07: emitKey(pl[0],pl[2]?1:0); return;   /* 物理按键：不进日志，直接喂游戏 */
-    case 0x09: updateUiState(pl); desc='界面='+(SCR[pl[0]]||SCR[0]).n; break;
+    case 0x09: updateUiState(pl); desc='界面='+APP_NAMES[curApp]+(curApp===4&&curLvl?' '+curLvl:''); break;
     case 0x0A: desc='播放 '+(['停止','播放中','暂停'][pl[0]])+' '+pl[1]+'%'; break;
     case 0x0C: desc='OLED '+(pl[0]?'在线':'离线'); break;
     case 0x7F: desc='应答 '+(T[pl[0]]||pl[0])+' → '+(pl[1]===0?'成功':'失败'); break;
@@ -985,18 +1032,45 @@ function onFrame(type,pl){
   log('rx',(T[type]||('0x'+type.toString(16)))+(desc?'  '+desc:''));
 }
 
+/* 顶部状态行文字：和板子 OLED 第 1 行一字不差（两边都从 Link_AppState 来） */
+function statusText(){
+  if(curApp===4) return curLvl>0 ? ('游戏中 关'+curLvl) : '游戏中';
+  if(curApp===1) return curNote!==255 ? ('弹奏中 '+noteName(curNote)) : '弹奏中';
+  return APP_NAMES[curApp]||'待机';
+}
+/* 下面 4 行参数：和 MODE.c 的 OLED_Page1/Page2 逐行对应 */
+function oledLines(){
+  if(curPage===2){
+    return ['延音踏板:'+(pDam?'开':'关'),
+            '力度:'+pExp,
+            '混响:'+(pRev?pRev:'关'),
+            '音效:'+EAR_NAMES[pEar&3]];
+  }
+  return ['乐器:'+(INST_NAMES[pIns]||pIns),
+          '八度:'+pOct+'('+OCT_NAMES[pOct]+')',
+          '大调:'+MAJOR_NAMES[pMaj]+'大调',
+          '音量:'+pVol];
+}
+
 function updateUiState(pl){
   curScreen=pl[0]||0; curPage=pl[1]||1; curCursor=pl[2]||0; curFlags=pl[3]||0;
-  const sc=SCR[curScreen]||SCR[0];
+  curApp=(pl.length>=5)?pl[4]:0;
+  curLvl=pl[5]||0;
+  curNote=(pl.length>=7)?pl[6]:255;
+  document.getElementById('scrName').textContent=statusText();
   const names=CURSOR_NAME[curPage]||[];
   const cn=names[curCursor]||'';
-  document.getElementById('scrName').textContent=sc.n;
   document.getElementById('scrPage').textContent='P'+curPage+(cn?' · '+cn:'');
-  document.getElementById('scrHint').textContent=sc.h;
+  const box=document.getElementById('scrLines');
+  if(box){
+    box.innerHTML=oledLines().map(function(t,i){
+      return '<div'+(i===curCursor?' class="cur"':'')+'>'+(i===curCursor?'▸ ':'&nbsp;&nbsp;')+t+'</div>';
+    }).join('');
+  }
 
   const playing=!!(curFlags&1), paused=!!(curFlags&2);
   const w=document.getElementById('scrProgWrap');
-  if(playing||paused){
+  if(curApp===2||curApp===3||playing||paused){
     w.style.display='block';
     /* 两套进度别混：MP3 是"字节/总字节"，MIDI 是"毫秒/总毫秒" */
     let pct=0;
@@ -1012,11 +1086,12 @@ function updateUiState(pl){
  *  参数同步
  * ======================================================================= */
 const uiMap=[
-  ['sIns','vIns',()=>pIns,v=>INST_NAMES[v]||v],
   ['sOct','vOct',()=>pOct,v=>v+' ('+OCT_NAMES[v]+')'],
   ['sMaj','vMaj',()=>pMaj,v=>MAJOR_NAMES[v]+' 大调'],
   ['sExp','vExp',()=>pExp,v=>v],
-  ['sVol','vVol',()=>pVol,v=>v]
+  ['sVol','vVol',()=>pVol,v=>v],
+  ['sRev','vRev',()=>pRev,v=>v?String(v):'关'],
+  ['sEar','vEar',()=>pEar,v=>EAR_NAMES[v&3]]
 ];
 function syncParams(){
   uiMap.forEach(function(m){
@@ -1025,6 +1100,7 @@ function syncParams(){
     if(el&&document.activeElement!==el) el.value=v;
     if(lb) lb.textContent=m[3](v);
   });
+  const vins=document.getElementById('vIns'); if(vins) vins.textContent=INST_NAMES[pIns]||pIns;
   pDam=+pDam;
   const bd=document.getElementById('bDam');
   bd.classList.toggle('on',!!pDam);
@@ -1633,14 +1709,14 @@ function grStart(){
   document.getElementById('rBest').textContent='1';
   document.getElementById('rSub').textContent='准备…';
   setTimeout(function(){ if(GR.run) grNext(); }, 1200);
-  log('sy','节奏模仿开始');
+  log('sy','节奏模仿开始'); appSync();
 }
 function grStop(){
   GR.run=false; GR.phase='idle'; GR.waitTap=GR.waitRest=false;
   clearTimeout(GR.beatTimer); GR.timers.forEach(clearTimeout); GR.timers=[];
   document.getElementById('bRhythm').textContent='开始';
   document.getElementById('rSub').textContent='已结束，点「开始」重来';
-  grDraw([]);
+  grDraw([]); appSync();
 }
 function grNext(){
   if(!GR.run) return;
@@ -1668,6 +1744,7 @@ function grNext(){
   document.getElementById('rLevel').textContent=GR.level;
   document.getElementById('rSub').textContent='听节奏…（'+GR.bpm+' BPM，'+GR.beats.length+' 拍）';
   grDraw(GR.beats);
+  appSync();
   grPlay();
 }
 function grPlay(){
@@ -1784,7 +1861,7 @@ function gpStart(){
   document.getElementById('pSub').textContent='准备…';
   document.getElementById('pTime').style.width='100%';
   setTimeout(function(){ if(GP.run) gpNext(); }, 1200);
-  log('sy','听音猜音开始');
+  log('sy','听音猜音开始'); appSync();
 }
 function gpStop(){
   GP.run=false; GP.raf=0; GP.targets=[]; GP.locked=false;
@@ -1792,7 +1869,7 @@ function gpStop(){
   document.getElementById('pTarget').textContent='—';
   document.getElementById('pSub').textContent='已结束，点「开始」重来';
   document.getElementById('pTime').style.width='0%';
-  gpRefClear();
+  gpRefClear(); appSync();
 }
 function gpPlayChord(){
   if(!GP.targets.length) return;
@@ -1829,7 +1906,7 @@ function gpNext(){
   document.getElementById('pTime').style.width='100%';
   gpRefClear();
   if(!GP.raf) GP.raf=requestAnimationFrame(gpLoop);
-  gpPlayChord();
+  gpPlayChord(); appSync();
 }
 function gpLoop(ts){
   if(!GP.run){ GP.raf=0; return; }
@@ -1921,8 +1998,239 @@ function buildPitchRef(){
 }
 
 /* =======================================================================
- *  乐器页：128 种 GM 音色列表 + 搜索，点格子直接换乐器
+ *  旋律跟弹：跟着亮起的键弹整首小曲（seq 里是 0~14 的音级索引）
+ *  选曲 → 点开始 → 先示范一遍（板载喇叭替弹）→ 轮到玩家逐音跟弹
  * ======================================================================= */
+const GM_SPEED={slow:560, mid:400, fast:270};
+const GM_SONGS=[
+  /* 小星星：1 1 5 5 6 6 5 | 4 4 3 3 2 2 1 | 4 4 3 3 2 2 1 | 0 0 4 4 5 5 4 | 3 3 2 2 1 1 0（C 大调，移调 0） */
+  {n:'小星星', seq:[0,0,4,4,5,5,4, 3,3,2,2,1,1,0, 4,4,3,3,2,2,1, 4,4,3,3,2,2,1, 0,0,4,4,5,5,4, 3,3,2,2,1,1,0]},
+  /* 两只老虎：用移调 +6 起（G 调），结尾低 2 落在第 2 格 */
+  {n:'两只老虎', seq:[6,7,8,6, 6,7,8,6, 8,9,10, 8,9,10, 10,11,10,9,8,6, 10,11,10,9,8,6, 1,1,6, 1,1,6]},
+  /* 生日快乐：5 5 6 5 1' 7 | 5 5 6 5 2' 1' | 5 5 5' 3' 1' 7 6 | 4 4 3 1 2 1 */
+  {n:'生日快乐', seq:[4,4,5,4,7,6, 4,4,5,4,8,7, 4,4,11,9,7,6,5, 3,3,2,0,1,0]},
+  /* 欢乐颂 */
+  {n:'欢乐颂', seq:[2,2,3,4,4,3,2,1,0,0,1,2,2,1,1, 2,2,3,4,4,3,2,1,0,0,1,2,1,0,0]},
+  /* 茉莉花 */
+  {n:'茉莉花', seq:[2,2,4,5,7,7,5,4, 4,5,4,2,1,2,1,0, 0,1,2,4,5,4,2,1,2,0,1,2,1,0]}
+];
+const GM={run:false, song:0, idx:0, phase:'idle', speed:'slow', timers:[], lastWebIdx:-1};
+
+function gmClearTimers(){
+  GM.timers.forEach(clearTimeout); GM.timers=[];
+  gmNoteOff(); gmHint(-1);
+}
+function gmNoteOff(){
+  if(GM.lastWebIdx>=0){ sendKeyNote(GM.lastWebIdx,0,0); GM.lastWebIdx=-1; }
+}
+/* 在琴键区给某一格打「hintkey」呼吸高亮（-1 清除） */
+function gmHint(idx){
+  const keys=document.getElementById('keys'); if(!keys) return;
+  const cells=keys.children;
+  for(let i=0;i<cells.length;i++) cells[i].classList.toggle('hintkey', i===idx);
+}
+function gmDraw(){
+  const box=document.getElementById('mStrip'); if(!box) return;
+  const seq=GM_SONGS[GM.song].seq;
+  box.innerHTML='';
+  seq.forEach(function(k,i){
+    const d=document.createElement('div');
+    d.className='mnote'+(GM.run&&i<GM.idx?' ok':'')+(GM.run&&i===GM.idx?' cur':'');
+    d.innerHTML='<b>'+noteName(noteOf(k))+'</b><s>'+(i+1)+'</s>';
+    box.appendChild(d);
+  });
+  const cur=GM.run?box.children[GM.idx]:null;
+  if(cur){ try{ cur.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'}); }catch(_){} }
+}
+function gmRenderSongs(){
+  const box=document.getElementById('gmSongs'); if(!box) return;
+  box.innerHTML='';
+  GM_SONGS.forEach(function(s,i){
+    const b=document.createElement('button');
+    b.textContent=s.n; b.classList.toggle('on',i===GM.song);
+    b.addEventListener('click',function(){ gmPick(i); });
+    box.appendChild(b);
+  });
+}
+function gmPick(i){
+  gmClearTimers();
+  GM.song=i; GM.idx=0; gmRenderSongs();
+  document.getElementById('mNow').textContent='♪';
+  document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》，点「开始」听示范再跟弹';
+  gmDraw();
+  if(GM.run){ gmDemo(); appSync(); }
+}
+/* 示范阶段：逐音用 KEY_NOTE 让板子喇叭替弹（琴键同步高亮），每音后等半拍再下一个 */
+function gmDemo(){
+  gmClearTimers();
+  const seq=GM_SONGS[GM.song].seq;
+  const beat=GM_SPEED[GM.speed];
+  GM.phase='demo'; GM.idx=0;
+  document.getElementById('bGmDemo').textContent='重听';
+  document.getElementById('mSub').textContent='听示范…（《'+GM_SONGS[GM.song].n+'》，共 '+seq.length+' 个音）';
+  let t=0;
+  seq.forEach(function(k,i){
+    GM.timers.push(setTimeout(function(){
+      if(!GM.run && GM.phase!=='preview') return;
+      gmNoteOff();
+      GM.idx=i; gmDraw();
+      document.getElementById('mNow').textContent=noteName(noteOf(k));
+      sendKeyNote(k,100,1); GM.lastWebIdx=k;
+      gmHint(k);
+      GM.timers.push(setTimeout(function(){ if(GM.lastWebIdx===k){ gmNoteOff(); gmHint(-1); } }, Math.max(120,beat*0.72)));
+      if(i===seq.length-1){
+        GM.timers.push(setTimeout(function(){
+          if(!GM.run) return;
+          GM.phase='play'; GM.idx=0; gmDraw();
+          gmShowHint();
+        }, beat));
+      }
+    }, t));
+    t += beat;
+  });
+}
+function gmShowHint(){
+  if(!GM.run||GM.phase!=='play') return;
+  const seq=GM_SONGS[GM.song].seq;
+  const k=seq[GM.idx];
+  if(k<0||k>14) return;
+  gmHint(k);
+  document.getElementById('mNow').textContent=noteName(noteOf(k));
+  document.getElementById('mSub').textContent='请弹出亮起的这个音（第 '+(GM.idx+1)+' / '+seq.length+' 个）';
+}
+function gmStart(){
+  if(GM.run){ gmStop(); return; }
+  gmClearTimers();
+  GM.run=true; GM.idx=0; GM.phase='demo';
+  document.getElementById('bGm').textContent='结束';
+  gmDraw(); gmDemo(); appSync();
+  log('sy','旋律跟弹开始：'+GM_SONGS[GM.song].n);
+}
+function gmStop(){
+  GM.run=false; GM.phase='idle';
+  gmClearTimers();
+  document.getElementById('bGm').textContent='开始';
+  document.getElementById('bGmDemo').textContent='听示范';
+  document.getElementById('mNow').textContent='♪';
+  document.getElementById('mSub').textContent='已结束，点「开始」再来一遍';
+  gmDraw(); appSync();
+  log('sy','旋律跟弹结束');
+}
+/* 判断玩家按下的一格：对了前进，错了红一下并提示正确键 */
+function gmJudge(idx){
+  if(!GM.run||GM.phase!=='play') return;
+  const seq=GM_SONGS[GM.song].seq;
+  const want=seq[GM.idx];
+  const box=document.getElementById('mStrip');
+  const cell=box?box.children[GM.idx]:null;
+  if(idx===want){
+    GM.idx++;
+    if(GM.idx>=seq.length){
+      document.getElementById('mNow').textContent='🎉';
+      document.getElementById('mSub').textContent='弹完啦！《'+GM_SONGS[GM.song].n+'》通关，换一首或点「开始」再来';
+      bumpFrog(document.querySelector('.fv[data-frog="奶神"]'),'fv-jump-once');
+      GM.run=false; GM.phase='idle'; gmClearTimers();
+      document.getElementById('bGm').textContent='开始';
+      document.getElementById('bGmDemo').textContent='听示范';
+      gmDraw(); appSync();
+      log('sy','旋律跟弹通关：'+GM_SONGS[GM.song].n);
+      return;
+    }
+    gmDraw(); gmShowHint();
+  }else{
+    if(cell){
+      cell.classList.remove('bad'); void cell.offsetWidth; cell.classList.add('bad');
+      GM.timers.push(setTimeout(function(){ cell.classList.remove('bad'); }, 420));
+    }
+    document.getElementById('mSub').textContent='按错啦～正确是亮起的那一格：'+noteName(noteOf(want))+'（第 '+(GM.idx+1)+' 个）';
+    gmHint(want);
+  }
+}
+/* 不开始、只试听当前曲目的示范（GM.phase='preview'） */
+function gmPreview(){
+  if(GM.run){ gmDemo(); return; }
+  gmClearTimers();
+  const seq=GM_SONGS[GM.song].seq, beat=GM_SPEED[GM.speed];
+  GM.phase='preview'; GM.idx=0;
+  document.getElementById('mSub').textContent='听示范…（仅试听，没开始游戏）';
+  let t=0;
+  seq.forEach(function(k,i){
+    GM.timers.push(setTimeout(function(){
+      if(GM.phase!=='preview') return;
+      gmNoteOff();
+      GM.idx=i;
+      const box=document.getElementById('mStrip');
+      if(box){ for(let c=0;c<box.children.length;c++) box.children[c].classList.toggle('cur',c===i); }
+      const cell=box?box.children[i]:null; if(cell) cell.classList.add('ok');
+      document.getElementById('mNow').textContent=noteName(noteOf(k));
+      sendKeyNote(k,100,1); GM.lastWebIdx=k; gmHint(k);
+      GM.timers.push(setTimeout(function(){
+        gmNoteOff();
+        const box2=document.getElementById('mStrip'); if(box2&&box2.children[i]) box2.children[i].classList.remove('cur');
+        gmHint(-1);
+      }, Math.max(120,beat*0.72)));
+      if(i===seq.length-1){
+        GM.timers.push(setTimeout(function(){
+          GM.phase='idle'; GM.idx=0; gmDraw();
+          document.getElementById('mNow').textContent='♪';
+          document.getElementById('mSub').textContent='示范结束，点「开始」正式跟弹';
+        }, beat));
+      }
+    }, t));
+    t += beat;
+  });
+}
+
+/* =========================================================================
+ * 应用场景同步：任一游戏在跑时上报 APP_STATE(0x12)「游戏中 + 关卡/曲号」，
+ * STM32 的 OLED 第 1 行就显示「游戏中 关N」；停下后上报 0/0 回待机。
+ * 1.5s 心跳重发，保证 Link_AppState 的 4s 有效窗不过期。
+ * ========================================================================= */
+let gsLast='';
+function appSync(){
+  let st=0,lvl=0;
+  if(GM.run){ st=1; lvl=GM.song+1; }
+  else if(GP.run){ st=1; lvl=GP.level; }
+  else if(GR.run){ st=1; lvl=GR.level; }
+  const key=st+'/'+lvl;
+  if(!st && gsLast==='0/0') return;
+  gsLast=key;
+  send(build(0x12,[st,lvl]));
+}
+
+/* =======================================================================
+ *  乐器页：128 种 GM 音色列表 + 分类 + 搜索，点格子直接换乐器
+ * ======================================================================= */
+/* 乐器分类：name=显示名，list=推荐的 GM 编号（0 基），range=[起,止) 或 null=全部 */
+const INST_CATS=[
+  {name:'常用', list:[0,1,2,4,6,21,22,24,25,27,40,41,42,46,47,48,56,65,68,71,73,74,80,89,107,108]},
+  {name:'钢琴', range:[0,8]}, {name:'色彩打击', range:[8,16]}, {name:'风琴', range:[16,24]},
+  {name:'吉他', range:[24,32]}, {name:'贝斯', range:[32,40]}, {name:'弦乐', range:[40,48]},
+  {name:'合奏', range:[48,56]}, {name:'铜管', range:[56,64]}, {name:'萨克斯/簧管', range:[64,72]},
+  {name:'笛子', range:[72,80]}, {name:'合成主音', range:[80,88]}, {name:'合成铺底', range:[88,96]},
+  {name:'合成效果', range:[96,104]}, {name:'民族', range:[104,112]}, {name:'打击乐', range:[112,120]},
+  {name:'音效', range:[120,128]}, {name:'全部', range:[0,128]}
+];
+let instCat=0;
+function instInCat(i){
+  const c=INST_CATS[instCat]; if(!c) return true;
+  if(c.list) return c.list.indexOf(i)>=0;
+  return i>=c.range[0] && i<c.range[1];
+}
+function buildInstCats(){
+  const box=document.getElementById('instCats'); if(!box) return;
+  box.innerHTML='';
+  INST_CATS.forEach(function(c,k){
+    const b=document.createElement('button');
+    b.textContent=c.name; b.classList.toggle('on',k===instCat);
+    b.addEventListener('click',function(){
+      instCat=k;
+      box.querySelectorAll('button').forEach(function(x,j){ x.classList.toggle('on',j===k); });
+      filterInst();
+    });
+    box.appendChild(b);
+  });
+}
 function buildInstGrid(){
   const box=document.getElementById('instGrid');
   if(!box) return;
@@ -1936,6 +2244,7 @@ function buildInstGrid(){
     d.addEventListener('click',function(){ selectInstrument(i); });
     box.appendChild(d);
   }
+  buildInstCats();
   const q=document.getElementById('instSearch');
   if(q) q.addEventListener('input',filterInst);
   filterInst();
@@ -1960,11 +2269,14 @@ function filterInst(){
   for(let i=0;i<cells.length;i++){
     const name=(INST_NAMES[i]||'').toLowerCase();
     const num=String(i+1);
-    const hit=!q || name.indexOf(q)>=0 || num.indexOf(q)>=0;
+    const hitCat=instInCat(i);
+    const hitQ=!q || name.indexOf(q)>=0 || num.indexOf(q)>=0;
+    const hit=hitCat && hitQ;
     cells[i].style.display=hit?'':'none';
     if(hit) shown++;
   }
-  if(cnt) cnt.textContent='显示 '+shown+' / 128 种';
+  const cname=INST_CATS[instCat]?INST_CATS[instCat].name:'全部';
+  if(cnt) cnt.textContent='「'+cname+'」显示 '+shown+' / 128 种'+(shown===0?'：这个分类里搜不到，换个词或点「全部」':'');
 }
 function refreshInstSel(){
   const box=document.getElementById('instGrid');
@@ -1992,7 +2304,7 @@ function emitKey(idx,on){
     var fe=document.querySelector('.fv[data-frog="大耳奶兜"]'); if(fe) bumpFrog(fe,'fv-wig-once');
   }
 
-  if(on){ gpJudge(idx); grTap(); }
+  if(on){ gpJudge(idx); grTap(); gmJudge(idx); }
 }
 
 /* =========================================================================
@@ -2003,11 +2315,22 @@ function bindSlider(id,pid,fn){
   s.addEventListener('input',function(){ fn(s.value); });
   s.addEventListener('change',function(){ sendParam(pid,parseInt(s.value,10)); });
 }
-bindSlider('sIns',P.INSTRUMENT,v=>{document.getElementById('vIns').textContent=INST_NAMES[v]||v;});
 bindSlider('sOct',P.OCTAVE,   v=>{document.getElementById('vOct').textContent=v+' ('+OCT_NAMES[v]+')';});
 bindSlider('sMaj',P.MAJOR,    v=>{document.getElementById('vMaj').textContent=MAJOR_NAMES[v]+' 大调';});
 bindSlider('sExp',P.EXPRESSION,v=>{document.getElementById('vExp').textContent=v;});
 bindSlider('sVol',P.VOLUME,   v=>{document.getElementById('vVol').textContent=v;});
+bindSlider('sRev',P.REVERB,   v=>{document.getElementById('vRev').textContent=(+v)?v:'关';});
+bindSlider('sEar',P.EARSPEAKER,v=>{document.getElementById('vEar').textContent=EAR_NAMES[v&3];});
+
+/* 演奏页「乐器」行不再放 0~127 滑块，改去乐器页按分类挑 */
+(function(){
+  const b=document.getElementById('bInsGo');
+  if(b) b.addEventListener('click',function(){
+    const t=document.querySelector('.tabs button[data-tab="inst"]');
+    if(t) t.click();
+    window.scrollTo({top:0,behavior:'smooth'});
+  });
+})();
 
 document.getElementById('bDam').addEventListener('click',function(){ sendParam(P.DAMPER,pDam?0:1); });
 
@@ -2089,6 +2412,13 @@ function bindSeg(id,set){
 }
 bindSeg('gpDiff',function(d){ GP.diff=d; });
 bindSeg('grDiff',function(d){ GR.diff=d; });
+bindSeg('gmSpeed',function(d){ GM.speed=d; });
+document.getElementById('bGm').addEventListener('click',gmStart);
+document.getElementById('bGmDemo').addEventListener('click',gmPreview);
+gmRenderSongs();
+gmDraw();
+/* 应用状态心跳：游戏在跑时每 1.5s 重发 APP_STATE，OLED 顶栏才不会被 4s 有效窗刷回待机 */
+setInterval(appSync,1500);
 document.getElementById('bHello').addEventListener('click',sendHello);
 document.getElementById('bStatus').addEventListener('click',function(){ fetch('/api/status').then(r=>r.json()).then(function(o){ log('sy','WS '+o.ws_clients+' 端 · RSSI '+o.rssi+' · 运行 '+Math.floor(o.uptime_ms/1000)+'s'); }); });
 document.getElementById('bClear').addEventListener('click',clearLog);

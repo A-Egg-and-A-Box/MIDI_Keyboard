@@ -18,6 +18,13 @@ void VS1053_MIDI_SetReverb(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t r
 void VS1053_MIDI_SetChorus(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t chorus);
 void VS1053_MIDI_SetExpression(VS1053_HandleTypeDef *hvs, uint8_t channel, uint8_t expression);
 
+/* --- 合成器音效全局设置（不走 MIDI CC，直接写芯片寄存器） --- */
+/* 混响房间大小：0=关；1~15 写进 WRAM config1(0x1E03) 低 4 位，数字越大空间越大。
+   手册：CC91 在实时 MIDI 补丁下不生效，混响只能这样开。切回 MIDI 模式时重铺。 */
+void VS1053_SetReverb(VS1053_HandleTypeDef *hvs, uint8_t room);
+/* EarSpeaker 空间效果：0=关 1=最少 2=正常 3=强悍（SCI_MODE bit7/bit4） */
+void VS1053_SetEarSpeaker(VS1053_HandleTypeDef *hvs, uint8_t mode);
+
 /* --- MP3 解码模式（和实时 MIDI 互斥，切一次要几百毫秒） --- */
 void VS1053_Audio_Enter(VS1053_HandleTypeDef *hvs);   /* 复位、不加载 MIDI 补丁 */
 void VS1053_Audio_Exit(VS1053_HandleTypeDef *hvs);    /* 重新加载 MIDI 补丁 */

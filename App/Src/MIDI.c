@@ -25,6 +25,7 @@ MIDI_Parameters Channel0_MIDI_param = {
 		.Chorus = 0,
 		.Expression = 100,
 		.Volume = 125,
+		.EarSpeaker = 3,
 };
 
 BtnState keyboard[3][5] = {
@@ -73,6 +74,26 @@ void MIDI_SetVolume(uint8_t vol){
 	}
 	VS1053_SetOutputVolume(&hvs1053, vol);
 	Link_SendParamReport();                 /* 网页滑块和 OLED 第 1 页第 4 行都吃这一包 */
+}
+
+/* 混响房间大小：0=关，1~15=房间大小。旋钮 2 第 3 档和网页滑块都走这里。 */
+void MIDI_SetReverb(uint8_t room){
+	if (room > 15) room = 15;
+	if (MIDI_Param != 0){
+		MIDI_Param->Reverb = room;
+	}
+	VS1053_SetReverb(&hvs1053, room);
+	Link_SendParamReport();
+}
+
+/* EarSpeaker 空间效果：0关 1最少 2正常 3强悍。旋钮 2 第 4 档和网页都走这里。 */
+void MIDI_SetEarSpeaker(uint8_t mode){
+	if (mode > 3) mode = 3;
+	if (MIDI_Param != 0){
+		MIDI_Param->EarSpeaker = mode;
+	}
+	VS1053_SetEarSpeaker(&hvs1053, mode);
+	Link_SendParamReport();
 }
 
 
@@ -127,6 +148,16 @@ void onKnob2Forward(){
 			MIDI_Param->Expression = 0;
 		}
 	}
+	else if (Knob2_settingstate == Reverb_setting)
+	{
+		uint8_t r = (uint8_t)MIDI_Param->Reverb + 1;
+		if (r > 15) r = 0;
+		MIDI_SetReverb(r);
+	}
+	else if (Knob2_settingstate == EarSpeaker_setting)
+	{
+		MIDI_SetEarSpeaker((uint8_t)((MIDI_Param->EarSpeaker + 1) % 4));
+	}
 }
 
 //编码器E1逆时针旋转的处理函数
@@ -179,6 +210,16 @@ void onKnob2Backward(){
 			MIDI_Param->Expression = 127;
 		}
 	}
+	else if (Knob2_settingstate == Reverb_setting)
+	{
+		int8_t r = (int8_t)MIDI_Param->Reverb - 1;
+		if (r < 0) r = 15;
+		MIDI_SetReverb((uint8_t)r);
+	}
+	else if (Knob2_settingstate == EarSpeaker_setting)
+	{
+		MIDI_SetEarSpeaker((uint8_t)((MIDI_Param->EarSpeaker + 3) % 4));
+	}
 }
 
 //编码器1按钮被按下时调用的函数
@@ -202,7 +243,7 @@ void onKnob2Pressed(void){
 		 return;
 	}
     Knob2_settingstate++;
-    if (Knob2_settingstate > 1) {
+    if (Knob2_settingstate > 3) {
     	Knob2_settingstate = 0;
     }
 }
@@ -221,7 +262,11 @@ void MIDI_Set_all(MIDI_Parameters* midi_param){
 	  }
 	  VS1053_MIDI_SetInstrument(&hvs1053, midi_param->Channel, midi_param->Instrument_Index);             //初始化乐器
 	  VS1053_MIDI_SetDamperPedal(&hvs1053, midi_param->Channel, midi_param->DamperPedal_state);           //开启延音踏板
-	  /* 混响/合唱/调制 VS1053 内置合成器不实现，已不再下发 */
+	  /* 音效全局设置：混响（config1）和 EarSpeaker（SCI_MODE）。
+	     从 MP3 解码模式切回 MIDI、或者刚加载完补丁时芯片会回到默认值，
+	     每次 MIDI_Set_all 都重铺一遍，网页/旋钮上设的值才不会丢。 */
+	  VS1053_SetReverb(&hvs1053, (uint8_t)midi_param->Reverb);
+	  VS1053_SetEarSpeaker(&hvs1053, (uint8_t)midi_param->EarSpeaker);
 }
 
 //整机 App 层初始化(OLED/编码器/VS1053/回调绑定)
@@ -316,6 +361,7 @@ void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState k
 					{
 						VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, param->Expression);   /* 触键力度跟随力度滑块 */
 						MIDI_LastNote = (uint8_t)note;                          //给 OLED 显示用
+						Link_NoteKeyActivity();                                 //「弹奏中」保持 2 秒
 					}
 					/* 上行给网页：游戏按"第几格"判定，不依赖音域是否合法，所以无条件发 */
 					Link_SendKeyNote((uint8_t)((i * 5) + j), 100, 1);

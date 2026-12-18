@@ -50,7 +50,7 @@ struct PlEvt {
     uint8_t  a;      /* 音高 / 音色号 */
     uint8_t  b;      /* 力度 */
     uint8_t  ch;     /* 目标通道（VS1053 的 1~15） */
-    uint8_t  k;      /* 0=NoteOff  1=NoteOn  2=ProgramChange */
+    uint8_t  k;      /* 0=NoteOff  1=NoteOn  2=ProgramChange  3=PitchBend(a=LSB,b=MSB) */
 };
 
 /* 由 .ino 提供：按 STM32 的协议组一帧写进串口 */
@@ -319,6 +319,12 @@ static bool plBuildEvents(const uint8_t *d, size_t n, uint16_t ntrk)
                 if (!plReserve(gEvtCount + 1)) return false;
                 PlEvt &e = gEvt[gEvtCount++];
                 e.t = plTickToMs(tick); e.a = d1 & 0x7F; e.b = 0; e.ch = vch; e.k = 2;
+            } else if (hi == 0xE0) {
+                /* 弯音（Pitch Bend）：以前直接丢掉，带滑音/揉弦的曲子会听出"走音"。
+                   现在原样透传给 STM32，由 VS1053_MIDI_Raw 发出去；a=低7位 b=高7位。 */
+                if (!plReserve(gEvtCount + 1)) return false;
+                PlEvt &e = gEvt[gEvtCount++];
+                e.t = plTickToMs(tick); e.a = d1 & 0x7F; e.b = d2 & 0x7F; e.ch = vch; e.k = 3;
             }
         }
 
@@ -514,6 +520,9 @@ static void playerPump(void)
         if (e.k == 2) {
             uint8_t p[2] = { e.ch, e.a };
             plSendFrame(0x0D, p, 2);            /* CH_PROG：换通道音色 */
+        } else if (e.k == 3) {
+            uint8_t p[3] = { (uint8_t)(0xE0 | (e.ch & 0x0F)), e.a, e.b };
+            plSendFrame(0x01, p, 3);            /* MIDI_RAW：弯音 0xE0|ch LSB MSB */
         } else {
             /* 力度整体抬 35%，并给个 45 的下限。
                扒谱出来的 .mid 力度几乎都堆在 40~90（实测《遇见》858 个音里

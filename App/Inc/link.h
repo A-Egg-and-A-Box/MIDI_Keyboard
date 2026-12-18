@@ -66,6 +66,9 @@
 #define LINK_T_AUDIO         0x0F   /* ESP32→STM32：一串 MP3 字节（最多 250 个）         */
 #define LINK_T_AUDIO_CTL     0x10   /* ESP32→STM32：0=结束回MIDI 1=开始播MP3            */
 #define LINK_T_AUDIO_ACK     0x11   /* STM32→ESP32：流控，2 字节=可用额度，1 字节 0=ring 满 */
+#define LINK_T_APP_STATE     0x12   /* 网页→STM32：应用场景 STATE(0普通/1游戏), LEVEL(关卡或曲号)；
+                                       游戏期间网页每 1.5s 续一次，超时 4s 自动退回普通，
+                                       这样关掉网页/断线后 OLED 不会永远卡在「游戏中」 */
 #define LINK_T_ACK           0x7F   /* 应答：被应答的 TYPE, 结果(0=成功)                  */
 
 /* ---------------- 参数编号（PARAM_SET / PARAM_RPT 里的 ID） ---------------- */
@@ -78,7 +81,17 @@
 #define LINK_P_CHORUS        6      /* 合唱 0~127      */
 #define LINK_P_EXPRESSION    7      /* 表情 0~127      */
 #define LINK_P_VOLUME        8      /* 通道总音量 0~127*/
-#define LINK_P_COUNT         9      /* 参数个数，PARAM_RPT 用 */
+#define LINK_P_EARSPEAKER    9      /* EarSpeaker 空间效果 0关 1最少 2正常 3强悍          */
+#define LINK_P_COUNT         10     /* 参数个数，PARAM_RPT 用 */
+/* 说明：LINK_P_REVERB(5) 现在承载的是 VS1053 的混响房间大小 0~15
+   （0=关，1~15 写进 WRAM config1 低 4 位；以前按 CC91 理解所以一直是空转）。 */
+
+/* ---------------- 应用场景（UI_STATE 第 5 字节 / OLED 顶部状态栏） ---------------- */
+#define LINK_APP_IDLE        0      /* 待机             */
+#define LINK_APP_PLAY        1      /* 弹奏中           */
+#define LINK_APP_MUSIC       2      /* 音乐中（MIDI/MP3）*/
+#define LINK_APP_PAUSE       3      /* 暂停中           */
+#define LINK_APP_GAME        4      /* 游戏中（网页游戏）*/
 
 /* ---------------- 界面编号（UI_STATE 第 1 字节） ----------------
  * 现在只剩一屏，留着编号是为了网页能判断"板子已经启动完了"，
@@ -153,5 +166,12 @@ uint8_t Link_GetVolume(void);
 /* 1 = 正在放 MP3（解码器模式），0 = MIDI 模式。
    音量函数据此给 MP3 留 headroom，MIDI 模式不受影响。 */
 uint8_t Link_AudioMode(void);
+
+/* 当前应用场景（LINK_APP_xxx）。OLED 顶部状态栏和网页 OLED 镜像都读它，
+   level 返回游戏关卡/曲号（非游戏时为 0）。 */
+uint8_t Link_AppState(uint8_t *level);
+
+/* 有按键发声（物理键盘或网页 KEY_NOTE）时调用，用于「弹奏中」状态的 2 秒保持 */
+void Link_NoteKeyActivity(void);
 
 #endif /* INC_LINK_H_ */

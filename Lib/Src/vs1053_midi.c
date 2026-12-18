@@ -48,7 +48,40 @@ static void VS1053_MIDI_SendByte(uint8_t data){
 }
 
 //发送midi数据
-static void VS1053_MIDI_WriteData(VS1053_HandleTypeDef *hvs, uint8_t cmd, uint8_t high, uint8_t low){
+/* ============================================================================
+ *  合成器全局音效（不经过 MIDI 消息，直接操作 SCI 寄存器 / WRAM）
+ * ========================================================================== */
+
+/* SRAM/WRAM 写：先往 WRAMADDR 写地址，再把数据写到 WRAM 数据口。
+   VS1053 的寄存器 0x06/0x07 是 16 位地址/数据接口，依次写一次就是一次 16 位写。 */
+static void VS1053_WriteWram(VS1053_HandleTypeDef *hvs, uint16_t addr, uint16_t data)
+{
+	VS1053_WriteRegister(hvs, VS1053_REG_WRAMADDR, addr);
+	VS1053_WriteRegister(hvs, VS1053_REG_WRAM, data);
+}
+
+/* 混响：config1 (WRAM 0x1E03) 低 4 位 = 混响模式。
+   0 = 自动，1 = 关，2~15 = 房间大小（越大越空、尾音越长）。
+   网页上「混响」滑块 0 表示关，1~15 直接对应房间大小。
+   config1 同时管别的高 12 位，所以先读出来改低 4 位再写回去，别把别的设置抹了。 */
+void VS1053_SetReverb(VS1053_HandleTypeDef *hvs, uint8_t room)
+{
+	uint16_t v;
+	if (room > 15) room = 15;
+	VS1053_WriteRegister(hvs, VS1053_REG_WRAMADDR, 0x1E03);
+	v = VS1053_ReadRegister(hvs, VS1053_REG_WRAM);
+	v = (uint16_t)((v & 0xFFF0) | (room == 0 ? 1 : room));
+	VS1053_WriteWram(hvs, 0x1E03, v);
+}
+
+/* EarSpeaker：SCI_MODE 的 bit7(EARSPEAKER_HI)/bit4(EARSPEAKER_LO) 两位组合出 4 档。
+   0x0800 是 SM_SDINEW（新命令格式）必须一直置 1，不能整个寄存器覆盖成 0。 */
+void VS1053_SetEarSpeaker(VS1053_HandleTypeDef *hvs, uint8_t mode)
+{
+	static const uint16_t bits[4] = { 0x0000, 0x0010, 0x0080, 0x0090 };
+	if (mode > 3) mode = 3;
+	VS1053_WriteRegister(hvs, VS1053_SCI_MODE, (uint16_t)(0x0800 | bits[mode]));
+}static void VS1053_MIDI_WriteData(VS1053_HandleTypeDef *hvs, uint8_t cmd, uint8_t high, uint8_t low){
 	VS1053_WaitForDREQ(hvs);
 
 	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_RESET);

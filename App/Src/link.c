@@ -74,6 +74,53 @@ static uint32_t last_audio_tick = 0;
 static uint32_t audio_cons_ref = 0;
 static uint8_t  audio_cred_init = 0;
 
+/* 应用场景状态：OLED 顶部状态栏和网页 OLED 镜像共用一份。
+   · game_on/game_level 来自网页的 APP_STATE 帧，4 秒没续就自动失效
+   · last_key_tick 记录最近一次按键发声，让「弹奏中」松开后还能停留 2 秒
+     （不然点一下琴键屏幕闪一下就回待机，看不清） */
+static uint8_t  game_on = 0;
+static uint8_t  game_level = 0;
+static uint32_t game_tick = 0;
+static uint32_t last_key_tick = 0;
+
+void Link_NoteKeyActivity(void)
+{
+	last_key_tick = HAL_GetTick();
+}
+
+uint8_t Link_AppState(uint8_t *level)
+{
+	uint32_t now = HAL_GetTick();
+	uint8_t out = LINK_APP_IDLE;
+
+	if (level != 0)
+	{
+		*level = 0;
+	}
+	if (game_on && (uint32_t)(now - game_tick) < 4000)
+	{
+		if (level != 0) *level = game_level;
+		return LINK_APP_GAME;
+	}
+	if (audio_mode)
+	{
+		return LINK_APP_MUSIC;
+	}
+	if (player_state == 1)
+	{
+		return LINK_APP_MUSIC;
+	}
+	if (player_state == 2)
+	{
+		return LINK_APP_PAUSE;
+	}
+	if (MIDI_LastNote != 0xFF || (uint32_t)(now - last_key_tick) < 2000)
+	{
+		out = LINK_APP_PLAY;
+	}
+	return out;
+}
+
 /* 进/出 MP3 模式都集中在这里，避免多处切换导致补丁状态错乱 */
 static void link_audio_switch(uint8_t on)
 {
@@ -254,9 +301,16 @@ static void link_apply_param(uint8_t id, uint8_t value)
 		p->Modulation = value;
 		break;
 
-	case LINK_P_REVERB:                      /* 混响：同上，仅存值兼容旧网页 */
-		if (value > 127) value = 127;
+	case LINK_P_REVERB:                      /* 混响：VS1053 WRAM config1 低 4 位（房间大小 0~15，0=关） */
+		if (value > 15) value = 15;
 		p->Reverb = value;
+		VS1053_SetReverb(&hvs1053, value);
+		break;
+
+	case LINK_P_EARSPEAKER:                  /* EarSpeaker 空间效果：0关 1最少 2正常 3强悍 */
+		if (value > 3) value = 3;
+		p->EarSpeaker = value;
+		VS1053_SetEarSpeaker(&hvs1053, value);
 		break;
 
 	case LINK_P_CHORUS:                      /* 合唱：同上 */
@@ -331,6 +385,7 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 				{
 					VS1053_MIDI_NoteOn(&hvs1053, 0, (uint8_t)n, pay[1]);
 					MIDI_LastNote = (uint8_t)n;            /* 网页按也要让 OLED 亮音名 */
+					Link_NoteKeyActivity();                 /* 「弹奏中」保持 2 秒 */
 				}
 				else
 				{
@@ -341,6 +396,17 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 					}
 				}
 			}
+		}
+		break;
+
+	case LINK_T_APP_STATE:
+		/* 网页进入/退出游戏时告知，游戏期间每 1.5s 续一次。
+		   0=普通场景，1=游戏中（LEVEL 是关卡或曲号）。不回应答，避免游戏里刷 ACK */
+		if (len >= 2)
+		{
+			game_on = pay[0] ? 1 : 0;
+			game_level = pay[1];
+			game_tick = HAL_GetTick();
 		}
 		break;
 
@@ -389,6 +455,7 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 			{
 				VS1053_MIDI_ControlChange(&hvs1053, ch, 123, 0);   /* All Notes Off       */
 				VS1053_MIDI_ControlChange(&hvs1053, ch, 121, 0);   /* Reset All Controllers */
+				VS1053_MIDI_Raw(&hvs1053, (uint8_t)(0xE0 | ch), 0x00, 0x40); /* 弯音回中，免得下一首跑调 */
 			}
 		}
 		player_state    = 0;
@@ -718,6 +785,7 @@ void Link_SendParamReport(void)
 	buf[LINK_P_CHORUS]     = (uint8_t)p->Chorus;
 	buf[LINK_P_EXPRESSION] = (uint8_t)p->Expression;
 	buf[LINK_P_VOLUME]     = (uint8_t)p->Volume;   /* 真实的总音量（SCI_VOL 那一档） */
+	buf[LINK_P_EARSPEAKER] = (uint8_t)p->EarSpeaker;
 
 	link_send(LINK_T_PARAM_RPT, buf, LINK_P_COUNT);
 }
@@ -743,8 +811,10 @@ void Link_SendState(void)
  */
 void Link_SendUiState(void)
 {
-	uint8_t buf[4];
+	uint8_t buf[7];
 	uint8_t flags = 0;
+	uint8_t lvl = 0;
+	uint8_t app = Link_AppState(&lvl);
 
 	if (player_state == 1)                        flags |= LINK_UI_F_PLAYING;
 	if (player_state == 2)                        flags |= LINK_UI_F_PAUSED;
@@ -754,8 +824,11 @@ void Link_SendUiState(void)
 	buf[1] = active_page;
 	buf[2] = (active_page == 2) ? (uint8_t)Knob2_settingstate : (uint8_t)Knob1_settingstate;
 	buf[3] = flags;
+	buf[4] = app;                                 /* 应用场景：待机/弹奏/音乐/暂停/游戏 */
+	buf[5] = lvl;                                 /* 游戏关卡或曲号，非游戏为 0 */
+	buf[6] = MIDI_LastNote;                       /* 当前按住的音，0xFF=没有（弹奏中显示音名） */
 
-	link_send(LINK_T_UI_STATE, buf, 4);
+	link_send(LINK_T_UI_STATE, buf, 7);
 }
 
 /* 板载键上行：把"第几格、力度、按下/抬起"发给网页。
