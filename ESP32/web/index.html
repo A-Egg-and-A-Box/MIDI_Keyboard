@@ -69,6 +69,19 @@ button.lamp{font-family:inherit;cursor:pointer;appearance:none}
 button.lamp:active{transform:translateY(1px)}
 button.lamp.on{color:var(--ink)}
 @media (max-width:400px){.lamp{padding:4px 7px;gap:4px;font-size:10.5px}.lamps{gap:4px}.brand{font-size:15px}}
+/* 窄屏（红米这类 360px 宽手机）：4 颗状态灯 + 长标题一行塞不下，标题会被挤成
+   “MIDI 键 / 盘”两行、把 BLE 小字顶到 tab 栏上。这里把 logo 让出来、压缩灯胶囊、
+   标题强制单行，保证顶栏还是 58px 一行不折。 */
+@media (max-width:440px){
+  .topin{gap:8px;padding:0 10px}
+  .logo{display:none}
+  .brand{gap:0;font-size:14px;letter-spacing:0}
+  .brand>div{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .brand small{font-size:10px}
+  .lamps{gap:3px}
+  .lamp{padding:3px 6px;gap:3px;font-size:10px}
+  .lamp i{width:8px;height:8px;border-width:1px}
+}
 
 /* ---------- Tab ---------- */
 .tabs{
@@ -1123,11 +1136,28 @@ function bleHelpShow(){
   log('er','当前浏览器不支持 Web Bluetooth（'+who+'），已弹出替代方案提示');
 }
 
+/* bleWant：用户希望保持着蓝牙连接。
+   点「蓝牙」连上 → true（掉线后自动重连）；再点「蓝牙」主动断开 → false（不再自动连）。 */
+let bleWant=false, bleRetryT=null, bleRetryN=0;
+
 function bleClick(){
   if(!bleSupported()){ bleHelpShow(); return; }
   if(Net.kind==='ble' && Net.ready){                       /* 已连：点一下断开 */
+    bleWant=false;
+    if(bleRetryT){ clearTimeout(bleRetryT); bleRetryT=null; }
     if(Net.dev){ try{Net.dev.gatt.disconnect();}catch(e){} }
     bleLost(); log('sy','已断开蓝牙');
+    return;
+  }
+  /* 之前连过、只是掉线了：直接拿同一个设备句柄重连，不用再走一遍设备弹窗 */
+  if(Net.kind==='ble' && Net.dev){
+    bleWant=true; bleRetryN=0;
+    if(bleRetryT){ clearTimeout(bleRetryT); bleRetryT=null; }
+    log('sy','正在重连蓝牙设备…');
+    bleAttach(Net.dev).catch(function(e){
+      log('er','重连失败，重新选择设备：'+(e&&e.message?e.message:e));
+      Net.dev=null; Net.kind='none'; bleConnect();
+    });
     return;
   }
   bleConnect();
@@ -1169,6 +1199,7 @@ async function bleAttach(dev){
   await Net.chTx.startNotifications();
 
   Net.kind='ble'; Net.ready=true; Net.retry=0; Net.mtu=244; Net.q.length=0;
+  bleWant=true; bleRetryN=0;
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE';
@@ -1181,11 +1212,47 @@ function bleRx(ev){
   feed(new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength));
 }
 
+/* 掉线后自动重连：手机息屏、切后台、走远、系统省电杀连接都会让链路断掉，
+   以前这时候只能人工再点「蓝牙」。Web Bluetooth 允许在授权过的设备上
+   直接 dev.gatt.connect() 重连（不需要再弹窗），所以这里退避重试。 */
+function bleScheduleRetry(){
+  if(!bleWant || Net.ready || bleRetryT) return;
+  bleRetryN++;
+  if(bleRetryN>25){ log('er','蓝牙自动重连 25 次都没成功，点一下右上角「蓝牙」手动重连'); return; }
+  const wait=Math.min(500*bleRetryN, 4000);
+  bleRetryT=setTimeout(function(){
+    bleRetryT=null;
+    if(!bleWant || Net.ready) return;
+    if(!Net.dev || !Net.dev.gatt){ bleRetryN=99; return; }
+    bleAttach(Net.dev).then(function(){
+      log('sy','蓝牙已自动重连');
+    }).catch(function(e){
+      if(!Net.ready){ log('er','自动重连没成功（第 '+bleRetryN+' 次）：'+(e&&e.message?e.message:e)); }
+      bleScheduleRetry();
+    });
+  }, wait);
+}
+
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
   const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接';
-  log('er','蓝牙断开（手机息屏、走远、切后台都会断），点「蓝牙」重连');
+  if(!bleWant){ log('sy','蓝牙已断开'); return; }
+  log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
+  bleRetryN=0;
+  bleScheduleRetry();
 }
+
+/* 从后台切回来 / 解锁亮屏：如果本来应该连着、现在断了，立刻补一次重连（不等退避） */
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState!=='visible') return;
+  if(bleWant && !Net.ready && Net.kind==='ble' && Net.dev){
+    bleRetryN=0; if(bleRetryT){ clearTimeout(bleRetryT); bleRetryT=null; }
+    bleScheduleRetry();
+  }
+});
+window.addEventListener('focus',function(){
+  if(bleWant && !Net.ready && Net.kind==='ble' && Net.dev && !bleRetryT){ bleRetryN=0; bleScheduleRetry(); }
+});
 
 /* 一帧拆成 MTU-3 的小包发出去；包太长就先降到 20 字节再重发这一段 */
 function bleSend(bytes){
@@ -1267,6 +1334,16 @@ function abortUpload(){ if(curXhr){ curXhr.abort(); curXhr=null; } }
 /* =========================================================================
  *  曲库 / 上传
  * ======================================================================= */
+/* 曲库相关的所有接口（列表 / 播放 / 暂停 / 进度 / 拖动 / 上传 / 删除 / 试听）
+   都是板子 ESP32 上的 HTTP 接口 /api/...，只有页面由板子自己提供（热点页
+   http://192.168.4.1）时才存在。线上页（GitHub Pages）里蓝牙通道只转发演奏帧、
+   这些 /api 在 github.io 上根本不存在（404），所以线上模式统一拦下来并明确提示，
+   不再让界面卡在“读取中…”。 */
+function libBlocked(act){
+  if(typeof ON_LOCAL!=='undefined' && ON_LOCAL) return false;
+  log('er','曲库'+(act||'')+'只能在热点页使用：连 WiFi「MIDI-Keyboard」（密码 midi123456）后打开 http://192.168.4.1');
+  return true;
+}
 let songList=[],curSong='',plState=0,plTotMs=0,plPosMs=0;
 function fmtMs(ms){ if(!ms||ms<0) return '--:--'; const s=Math.floor(ms/1000); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
 function fmtSec(s){ if(!s||s<0) return '--:--'; s=Math.floor(s); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
@@ -1274,6 +1351,7 @@ function fmtSize(n){ if(!n) return '0 B'; if(n<1024) return n+' B'; if(n<1048576
 function post(url){ return fetch(url,{method:'POST'}).then(r=>r.json()); }
 
 function loadSongs(){
+  if(libBlocked('列表')){ const el=document.getElementById('fsInfo'); if(el) el.textContent='仅热点可用'; return; }
   fetch('/api/list').then(r=>r.json()).then(function(j){
     if(!j.ok) return;
     songList=j.files||[];
@@ -1298,6 +1376,7 @@ function loadSongs(){
 }
 
 function playSong(name){
+  if(libBlocked('播放')) return;
   log('tx','播放 MIDI《'+name+'》…');
   post('/api/play?n='+encodeURIComponent(name)).then(function(j){
     if(!j.ok){ log('er','播放失败：'+(j.e||'未知')); return; }
@@ -1306,7 +1385,7 @@ function playSong(name){
     refreshNp(); loadSongs();
   }).catch(function(e){ log('er','播放请求失败：'+e); });
 }
-function songCtl(a){ post('/api/ctl?a='+a).then(function(){ if(a==='stop'){ plState=0;plPosMs=0;refreshNp(); } }); }
+function songCtl(a){ if(libBlocked('控制')) return; post('/api/ctl?a='+a).then(function(){ if(a==='stop'){ plState=0;plPosMs=0;refreshNp(); } }); }
 function togglePause(){ if(plState===1) songCtl('pause'); else if(plState===2) songCtl('resume'); }
 
 /* =========================================================================
@@ -1316,6 +1395,7 @@ let mp3Timer=null, mp3Dur=0, mp3Pos=0, mp3Br=0, mp3Playing=false, mp3Paused=fals
 let seeking=false, seekHold=0;
 
 function loadMp3(){
+  if(libBlocked('列表')){ const el=document.getElementById('mp3Info'); if(el) el.textContent='仅热点可用'; return; }
   fetch('/api/mp3list').then(r=>r.json()).then(function(o){
     const box=document.getElementById('mp3songs'), info=document.getElementById('mp3Info');
     const cap=document.getElementById('mp3Cap');
@@ -1342,6 +1422,7 @@ function loadMp3(){
 
 /* 轮询播放进度。拖动进度条时先让路，否则手指还没松就被刷回去。 */
 function pollMp3(){
+  if(!ON_LOCAL) return;
   if(listenBusy) return;
   fetch('/api/mp3pos').then(r=>r.json()).then(function(o){
     mp3Playing=!!o.cur;
@@ -1380,6 +1461,7 @@ function pollMp3(){
 }
 
 function doSeek(sec){
+  if(libBlocked('拖动进度')) return;
   sec=Math.max(0,Math.round(sec));
   log('tx','跳到 '+fmtSec(sec)+' …');
   fetch('/api/mp3seek?sec='+sec).then(r=>r.json()).then(function(j){
@@ -1391,6 +1473,7 @@ function doSeek(sec){
 
 let lastMp3='';
 function playMp3(name){
+  if(libBlocked('播放')) return;
   lastMp3=name;
   log('tx','MP3 → 键盘音箱：《'+name+'》');
   post('/api/mp3play?n='+encodeURIComponent(name)).then(function(j){
@@ -1398,11 +1481,11 @@ function playMp3(name){
     setTimeout(pollMp3,400);
   }).catch(function(e){ log('er','请求失败：'+e); });
 }
-function stopMp3(){ post('/api/mp3ctl?a=stop').then(function(){ seeking=false; pollMp3(); }); }
+function stopMp3(){ if(libBlocked('控制')) return; post('/api/mp3ctl?a=stop').then(function(){ seeking=false; pollMp3(); }); }
 
 /* 暂停：文件不关、位置不动，只停供码流；继续从原处接着放 */
-function pauseMp3(){ post('/api/mp3ctl?a=pause').then(function(){ setTimeout(pollMp3,200); }); }
-function resumeMp3(){ post('/api/mp3ctl?a=resume').then(function(){ setTimeout(pollMp3,200); }); }
+function pauseMp3(){ if(libBlocked('控制')) return; post('/api/mp3ctl?a=pause').then(function(){ setTimeout(pollMp3,200); }); }
+function resumeMp3(){ if(libBlocked('控制')) return; post('/api/mp3ctl?a=resume').then(function(){ setTimeout(pollMp3,200); }); }
 function togglePause(){ mp3Paused ? resumeMp3() : pauseMp3(); }
 
 /* 从头播放：再放一遍这首 */
@@ -1410,7 +1493,7 @@ function toggleMp3(){
   if(!lastMp3){ log('er','先点列表里的曲名开始播放'); return; }
   playMp3(lastMp3);
 }
-function delMp3(name){ if(!confirm('删掉《'+name+'》？')) return; post('/api/mp3del?n='+encodeURIComponent(name)).then(loadMp3); }
+function delMp3(name){ if(libBlocked('删除')) return; if(!confirm('删掉《'+name+'》？')) return; post('/api/mp3del?n='+encodeURIComponent(name)).then(loadMp3); }
 
 /* 试听（声音从手机出） */
 let listenEl=null,listenName='',listenBusy=false;
@@ -1422,6 +1505,7 @@ function listenStop(){
   lastRxTs=Date.now();
 }
 function listenMp3(name){
+  if(libBlocked('试听')) return;
   if(listenEl&&listenName===name){
     if(listenEl.paused){ const p=listenEl.play(); if(p&&p.catch) p.catch(function(e){ if(e.name!=='AbortError') log('er','试听失败：'+e.message); }); }
     else listenEl.pause();
@@ -1442,6 +1526,7 @@ function listenMp3(name){
 }
 
 function upMp3(files){
+  if(libBlocked('上传')) return;
   if(!files.length) return;
   /* 立刻拍成普通数组：change 回调紧接着会 this.value='' 清空 input，
      它的 FileList 是活的，等 fetch 回来再看 files 就已经是空的了（上传会静默没反应） */
@@ -1933,15 +2018,16 @@ document.getElementById('bMp3Pause').addEventListener('click',togglePause);
 document.getElementById('bMp3Stop').addEventListener('click',stopMp3);
 document.getElementById('bMp3Rw').addEventListener('click',function(){ if(mp3Dur) doSeek(Math.max(0,mp3Dur*(+document.getElementById('mp3Seek').value/1000)-10)); });
 document.getElementById('bMp3Ff').addEventListener('click',function(){ if(mp3Dur) doSeek(Math.min(mp3Dur,mp3Dur*(+document.getElementById('mp3Seek').value/1000)+10)); });
-document.getElementById('bMp3Up').addEventListener('click',function(){ document.getElementById('mp3In').click(); });
+document.getElementById('bMp3Up').addEventListener('click',function(){ if(libBlocked('上传')) return; document.getElementById('mp3In').click(); });
 document.getElementById('bMp3Refresh').addEventListener('click',loadMp3);
-document.getElementById('mp3In').addEventListener('change',function(){ upMp3(this.files); this.value=''; });
+document.getElementById('mp3In').addEventListener('change',function(){ if(libBlocked('上传')){ this.value=''; return; } upMp3(this.files); this.value=''; });
 document.getElementById('bMp3Cancel').addEventListener('click',abortUpload);
 document.getElementById('bFsCancel').addEventListener('click',abortUpload);
 
-document.getElementById('bUp').addEventListener('click',function(){ document.getElementById('fileIn').click(); });
+document.getElementById('bUp').addEventListener('click',function(){ if(libBlocked('上传')) return; document.getElementById('fileIn').click(); });
 document.getElementById('bRefresh').addEventListener('click',loadSongs);
 document.getElementById('fileIn').addEventListener('change',function(){
+  if(libBlocked('上传')){ this.value=''; return; }
   const files=Array.from(this.files||[]); if(!files.length) return;
   let i=0;
   const ui={ bar:document.getElementById('fsUpBar'),
@@ -2048,6 +2134,13 @@ else{
   const chip=document.getElementById('netChip'); if(chip) chip.textContent=bleSupported()?'未连接':'仅热点';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()) log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）');
+  /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
+  const libTip='仅热点可用';
+  const mi=document.getElementById('mp3Info'); if(mi) mi.textContent=libTip;
+  const fi=document.getElementById('fsInfo'); if(fi) fi.textContent=libTip;
+  const cap=document.getElementById('mp3Cap'); if(cap) cap.textContent='线上蓝牙模式只支持演奏、游戏、乐器和设置；看/放/传曲库请连板子热点 WiFi「MIDI-Keyboard」（密码 midi123456）后打开 http://192.168.4.1';
+  const mb=document.getElementById('mp3songs'); if(mb) mb.innerHTML='<div class="empty">蓝牙通道只转发演奏与状态帧，读不到板子上的 MP3 文件。要用曲库请走热点页 http://192.168.4.1</div>';
+  const sb=document.getElementById('songs'); if(sb) sb.innerHTML='<div class="empty">同上：MIDI 曲库请到热点页 http://192.168.4.1 使用</div>';
 }
 
 document.getElementById('btnBle').addEventListener('click',bleClick);
@@ -2074,6 +2167,8 @@ document.getElementById('btnBle').addEventListener('click',bleClick);
 setInterval(function(){ if(listenBusy) return; if(!Net.ready){ setDot('dStm',null); return; } if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
 setInterval(function(){ if(mp3Playing) pollMp3(); },5000);
 window.addEventListener('beforeunload',function(){
+  bleWant=false;
+  if(bleRetryT){ clearTimeout(bleRetryT); bleRetryT=null; }
   wsStop();
   if(Net.dev){ try{Net.dev.gatt.disconnect();}catch(e){} }
 });

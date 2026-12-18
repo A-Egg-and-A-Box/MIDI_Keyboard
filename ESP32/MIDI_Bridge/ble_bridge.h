@@ -69,9 +69,11 @@ class BleSrvCb : public NimBLEServerCallbacks {
         bleConn = ci.getConnHandle();
         bleMtu  = ci.getMTU();
         Log.printf("[BLE] 网页已连接 handle=%u MTU=%u\n", bleConn, bleMtu);
-        /* 请求更快的连接间隔：7.5~15ms（单位 1.25ms），延迟 0，超时 4s。
-           BLE 的按键往返延迟主要就由这个间隔决定，默认 30~50ms 太肉。 */
-        s->updateConnParams(bleConn, 6, 12, 0, 400);
+        /* 请求更快的连接间隔：7.5~15ms（单位 1.25ms），延迟 0，超时 6s。
+           BLE 的按键往返延迟主要就由这个间隔决定，默认 30~50ms 太肉。
+           超时之前给 4s，但板子 WiFi 热点和 BLE 共用一根射频，手机那边还有
+           5G/省电调度，偶尔连着丢几个包就会误判断线——放宽到 6s 少掉很多。 */
+        s->updateConnParams(bleConn, 6, 12, 0, 600);
         led(0, 0, 40);
     }
     void onDisconnect(NimBLEServer* s, NimBLEConnInfo& ci, int reason) override {
