@@ -104,6 +104,13 @@ static const char *STA_PASS = "";
 WebServer        http(HTTP_PORT);
 WebSocketsServer ws(WS_PORT);
 
+/* 蓝牙通道（ble_bridge.h，定义在下方 dlqPush 之后）。这里先放前置声明：
+   uplinkFlush() 要把每一批上行帧顺手塞给 BLE，而它比头文件定义得早。 */
+static inline bool bleSubscribed(void);
+static void bleUpPush(const uint8_t *p, size_t n);
+static bool bleBegin(void);
+static void bleLoop(void);
+
 /* ---------------------------------------------------------------------------
  *  日志镜像：同时写到原生 USB CDC（Serial）和 UART0（Serial0 → 板载 CH343）
  *
@@ -249,6 +256,9 @@ static void uplinkFlush(void)
     if (ws.connectedClients() > 0) {
         ws.broadcastBIN(upBuf, upLen);
     }
+    if (bleSubscribed()) {
+        bleUpPush(upBuf, upLen);       /* 蓝牙通道：进上行环，bleLoop 按 MTU 切片发 */
+    }
     upLen = 0;
 }
 
@@ -386,6 +396,10 @@ static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t len)
         break;
     }
 }
+
+/* 蓝牙透明管道：NimBLE GATT（Nordic UART Service）。
+   放这里而不是文件头：它的回调要用到上面的 Log 和 dlqPush。 */
+#include "ble_bridge.h"
 
 /* ===========================================================================
  *  6. 网页
@@ -546,6 +560,11 @@ void setup(void)
     ws.onEvent(onWsEvent);
     Log.printf("[WS]   监听 %d 端口\n", WS_PORT);
 
+    /* ---- 5.1 蓝牙（BLE）----
+       和热点并存：网页挂在公网（GitHub Pages）时点右上角「蓝牙」走这条；
+       本机热点那条 WebSocket 照旧可用。两条通道互斥由网页端保证。 */
+    bleBegin();
+
     upLen = 0;
     /* AP 自检放最后：这里 USB 早就稳定了，这条一定能被串口看到。
        softAP 返回 false 就是没广播出去，手机上当然也找不到热点。 */
@@ -578,6 +597,7 @@ void loop(void)
     uint32_t tC = micros();
     uartPump();
     dlqPump();             /* 把排队的下行帧按 TX 环余量发给 STM32 */
+    bleLoop();             /* 把上行环按 MTU 切片 notify 给蓝牙网页 */
     uint32_t tD = micros();
     playerPump();          /* 曲库播放的时间调度，误差 1~3ms */
     uint32_t tE = micros();
