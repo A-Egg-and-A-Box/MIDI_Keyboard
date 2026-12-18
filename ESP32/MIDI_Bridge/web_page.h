@@ -88,14 +88,14 @@ button.lamp.on{color:var(--ink)}
    “MIDI 键 / 盘”两行、把 BLE 小字顶到 tab 栏上。这里把 logo 让出来、压缩灯胶囊、
    标题强制单行，保证顶栏还是 58px 一行不折。 */
 @media (max-width:440px){
-  .topin{gap:8px;padding:0 10px}
-  .logo{display:none}
-  .brand{gap:0;font-size:14px;letter-spacing:0}
+  .topin{gap:6px;padding:0 8px}
+  .logo{width:28px;height:28px;flex:none}   /* 奶龙要留着，只是缩一圈，别藏起来 */
+  .brand{gap:0;font-size:13.5px;letter-spacing:0}
   .brand>div{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .brand small{font-size:10px}
-  .lamps{gap:3px}
-  .lamp{padding:3px 6px;gap:3px;font-size:10px}
-  .lamp i{width:8px;height:8px;border-width:1px}
+  .lamps{gap:2px}
+  .lamp{padding:3px 5px;gap:2px;font-size:9.5px}
+  .lamp i{width:7px;height:7px;border-width:1px}
 }
 
 /* ---------- Tab ---------- */
@@ -1050,6 +1050,8 @@ function log(kind,msg){
 }
 function clearLog(){ logBox.innerHTML=''; }
 function setDot(id,ok){ const el=document.getElementById(id); if(!el) return; el.classList.toggle('on',ok===true); el.classList.toggle('err',ok===false); el.classList.toggle('wait',ok===null); }
+/* 「蓝牙」按钮本身就是一盏灯：连上=绿，断开/连不上=红，搜索中=橙，主动关掉=灰 */
+function bleLamp(ok){ setDot('btnBle', ok); }
 
 /* =========================================================================
  *  传输层：WebSocket（板子热点） / Web Bluetooth（BLE）
@@ -1156,22 +1158,22 @@ function bleHelpShow(){
 let bleWant=false, bleRetryT=null, bleRetryN=0;
 
 function bleClick(){
-  if(!bleSupported()){ bleHelpShow(); return; }
+  if(!bleSupported()){ bleLamp(false); bleHelpShow(); return; }
   if(Net.kind==='ble' && Net.ready){                       /* 已连：点一下断开 */
     bleWant=false;
     if(bleRetryT){ clearTimeout(bleRetryT); bleRetryT=null; }
     if(Net.dev){ try{Net.dev.gatt.disconnect();}catch(e){} }
-    bleLost(); log('sy','已断开蓝牙');
+    bleLost(); bleLamp(undefined); log('sy','已断开蓝牙');
     return;
   }
   /* 之前连过、只是掉线了：直接拿同一个设备句柄重连，不用再走一遍设备弹窗 */
   if(Net.kind==='ble' && Net.dev){
-    bleWant=true; bleRetryN=0;
+    bleWant=true; bleRetryN=0; bleLamp(null);
     if(bleRetryT){ clearTimeout(bleRetryT); bleRetryT=null; }
     log('sy','正在重连蓝牙设备…');
     bleAttach(Net.dev).catch(function(e){
       log('er','重连失败，重新选择设备：'+(e&&e.message?e.message:e));
-      Net.dev=null; Net.kind='none'; bleConnect();
+      Net.dev=null; Net.kind='none'; bleLamp(false); bleConnect();
     });
     return;
   }
@@ -1179,7 +1181,8 @@ function bleClick(){
 }
 
 async function bleConnect(){
-  if(!bleSupported()){ bleHelpShow(); return; }
+  if(!bleSupported()){ bleLamp(false); bleHelpShow(); return; }
+  bleLamp(null);                                 /* 橙灯：正在搜索 / 连接中 */
   try{
     log('sy','正在搜索蓝牙设备，请在弹窗里选 MIDI-Keyboard…');
     const dev=await navigator.bluetooth.requestDevice({
@@ -1190,6 +1193,7 @@ async function bleConnect(){
     await bleAttach(dev);
   }catch(e){
     const msg=(e&&e.message)?e.message:String(e);
+    bleLamp(false);                              /* 红灯：没连上 */
     /* 有些浏览器/内核（X5 内核的 UC、夸克、QQ 浏览器，App 内嵌 WebView 等）
        挂着 navigator.bluetooth 这个壳，但 requestDevice 一调就抛
        “Web Bluetooth is not supported on this platform.” —— 等于没有。
@@ -1217,6 +1221,7 @@ async function bleAttach(dev){
   bleWant=true; bleRetryN=0;
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
+  bleLamp(true);                               /* 绿灯：蓝牙已连上 */
   const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
@@ -1233,7 +1238,7 @@ function bleRx(ev){
 function bleScheduleRetry(){
   if(!bleWant || Net.ready || bleRetryT) return;
   bleRetryN++;
-  if(bleRetryN>25){ log('er','蓝牙自动重连 25 次都没成功，点一下右上角「蓝牙」手动重连'); return; }
+  if(bleRetryN>25){ bleLamp(false); log('er','蓝牙自动重连 25 次都没成功，点一下右上角「蓝牙」手动重连'); return; }
   const wait=Math.min(500*bleRetryN, 4000);
   bleRetryT=setTimeout(function(){
     bleRetryT=null;
@@ -1252,6 +1257,7 @@ function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
   const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
+  bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
   bleRetryN=0;
   bleScheduleRetry();
@@ -2148,7 +2154,7 @@ else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
   const chip=document.getElementById('netChip'); if(chip) chip.textContent=bleSupported()?'未连接':'仅热点';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
-  if(!bleSupported()) log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）');
+  if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
   const libTip='仅热点可用';
   const mi=document.getElementById('mp3Info'); if(mi) mi.textContent=libTip;
