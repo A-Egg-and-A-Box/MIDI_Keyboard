@@ -260,10 +260,19 @@ void VS1053_SendData(VS1053_HandleTypeDef *hvs, const uint8_t *buf, uint16_t len
 #define AUD_RING   4096                     /* 必须是 2 的幂 */
 static uint8_t  aud_buf[AUD_RING];
 static uint16_t aud_head = 0, aud_tail = 0; /* head=写入位置，tail=读出位置 */
+/* 累计喂进解码器的字节数（从上次 Clear 起算）。
+   额度通告靠它判断"ring 确实被消费掉了多少"——不能看某一时刻的剩余空间，
+   因为 ring 可能在一圈之内被灌满又喂空，那样瞬时值会骗过比较。 */
+static uint32_t aud_consumed = 0;
 
 static uint16_t aud_used(void)
 {
 	return (uint16_t)((aud_head - aud_tail) & (AUD_RING - 1));
+}
+
+uint32_t VS1053_Audio_Consumed(void)
+{
+	return aud_consumed;
 }
 
 uint16_t VS1053_Audio_Free(void)
@@ -275,6 +284,7 @@ void VS1053_Audio_Clear(void)
 {
 	aud_head = 0;
 	aud_tail = 0;
+	aud_consumed = 0;
 }
 
 void VS1053_Audio_Push(const uint8_t *buf, uint16_t len)
@@ -307,6 +317,7 @@ void VS1053_Audio_Pump(VS1053_HandleTypeDef *hvs)
 			aud_tail = (uint16_t)((aud_tail + 1) & (AUD_RING - 1));
 		}
 		HAL_SPI_Transmit(hvs->hspi, chunk, k, 100);
+		aud_consumed += k;
 	}
 	HAL_GPIO_WritePin(hvs->dcs_port, hvs->dcs_pin, GPIO_PIN_SET);
 }

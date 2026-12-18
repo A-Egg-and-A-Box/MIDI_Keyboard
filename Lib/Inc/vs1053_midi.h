@@ -30,6 +30,7 @@ void VS1053_SendData(VS1053_HandleTypeDef *hvs, const uint8_t *buf, uint16_t len
    DREQ 一直低，越等越卡——整条链就是这么崩的。
    现在收帧只往 ring 里拷（微秒级），主循环再按 DREQ 的节奏一点点喂。 */
 uint16_t VS1053_Audio_Free(void);                              /* ring 还能塞多少字节 */
+uint32_t VS1053_Audio_Consumed(void);                          /* 累计喂进解码器的字节数 */
 void     VS1053_Audio_Push(const uint8_t *buf, uint16_t len);  /* 收帧时拷进 ring */
 void     VS1053_Audio_Clear(void);                             /* 进出解码模式时清空 */
 void     VS1053_Audio_Pump(VS1053_HandleTypeDef *hvs);         /* 主循环每圈喂一点 */

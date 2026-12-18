@@ -69,7 +69,10 @@ static uint8_t  player_prog_lock = 0;
    切回 0 会重新加载补丁并把参数重新铺一遍。 */
 static uint8_t  audio_mode = 0;
 static uint32_t last_audio_tick = 0;
-static uint16_t audio_adv_ref = 0;     /* 上次通告给 ESP32 的额度参考值，见 Link_AudioCreditPoll */
+/* 额度通告用的参考点：上次发额度帧时，累计喂进解码器多少字节。
+   连同 audio_cred_init（刚进解码模式/清 ring 后先发一帧满额度）。 */
+static uint32_t audio_cons_ref = 0;
+static uint8_t  audio_cred_init = 0;
 
 /* 进/出 MP3 模式都集中在这里，避免多处切换导致补丁状态错乱 */
 static void link_audio_switch(uint8_t on)
@@ -102,7 +105,8 @@ static void link_audio_switch(uint8_t on)
 		   ESP32 收到应答后会从新的额度重新开始喂 */
 		VS1053_Audio_Clear();
 	}
-	audio_adv_ref = 0;
+	audio_cons_ref = 0;
+	audio_cred_init = 1;                   /* 下一圈先通告一帧额度，让 ESP32 起播 */
 	last_audio_tick = HAL_GetTick();
 }
 
@@ -407,7 +411,8 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 				if (audio_mode)
 				{
 					VS1053_Audio_Clear();
-					audio_adv_ref = 0;
+					audio_cons_ref = 0;
+					audio_cred_init = 1;   /* 清完重新通告一帧额度 */
 				}
 			}
 			else
@@ -629,32 +634,47 @@ void Link_Poll(void)
 /**
  * @brief  MP3 字节额度通告（每圈主循环、VS1053_Audio_Pump 之后调用）
  * @note   额度 = ring 可用字节 - 安全余量。ESP32 每发一块就扣额度，扣完等下一帧。
- *         这里只在额度（相对上次通告/回落后）涨了 LINK_AUDIO_CRED_STEP 才发，
- *         所以正常播放时大约每消费 256 字节上行一帧 9 字节的小帧，开销可以忽略。
- *         被 ESP32 新数据填低时只把参考值拉下来、不发帧，等重新喂走后再通告。
+ *         是否该发下一帧，看"累计喂进解码器的字节数"是否又涨了一个步长，
+ *         不再拿瞬时剩余空间去比：
+ *           旧写法（adv 与上次通告值比较，涨 256 才发）有个致命漏洞——
+ *           ESP32 一次推 1680 字节进来、主循环一两圈就把它全喂空，
+ *           两次比较看到的都是同一个满值 1791，条件永远不成立，一帧额度都不发；
+ *           ESP32 停在 used=1680/adv=1791（room=111 < 240）干等，6 秒后被看门狗收掉。
+ *           这就是"第一次点 play 卡住、第二次才正常"的根因。
+ *         现在只要确实喂走 ≥ 一个步长，就按当下剩余空间发一帧新额度。
+ *         刚进解码模式/清 ring 后先发一帧满额度（audio_cred_init）。
  */
 void Link_AudioCreditPoll(void)
 {
 	uint16_t free_b, adv;
+	uint32_t cons;
 	uint8_t buf[2];
 
 	if (!audio_mode)
 	{
 		return;
 	}
-	free_b = VS1053_Audio_Free();
-	adv = (free_b > LINK_AUDIO_CRED_SAFE) ? (uint16_t)(free_b - LINK_AUDIO_CRED_SAFE) : 0;
 
-	if (adv < audio_adv_ref)
+	cons = VS1053_Audio_Consumed();
+
+	if (audio_cred_init)
 	{
-		audio_adv_ref = adv;               /* 被新数据填低：只更新参考点，不通知 */
-		return;
+		/* 刚进解码模式 / 清过 ring：先通告一次满额度，让 ESP32 起播 */
+		audio_cred_init = 0;
+		audio_cons_ref = cons;
 	}
-	if (adv < (uint16_t)(audio_adv_ref + LINK_AUDIO_CRED_STEP))
+	else if ((uint32_t)(cons - audio_cons_ref) >= LINK_AUDIO_CRED_STEP)
+	{
+		audio_cons_ref = cons;             /* 喂走够多了，发一帧新额度 */
+	}
+	else
 	{
 		return;                            /* 涨幅还不够，攒一攒再报 */
 	}
-	audio_adv_ref = adv;
+
+	free_b = VS1053_Audio_Free();
+	adv = (free_b > LINK_AUDIO_CRED_SAFE) ? (uint16_t)(free_b - LINK_AUDIO_CRED_SAFE) : 0;
+
 	buf[0] = (uint8_t)(adv & 0xFF);
 	buf[1] = (uint8_t)(adv >> 8);
 	link_send(LINK_T_AUDIO_ACK, buf, 2);
