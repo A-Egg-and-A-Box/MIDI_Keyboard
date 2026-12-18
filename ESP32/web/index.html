@@ -75,7 +75,7 @@ button.lamp.on{color:var(--ink)}
 @media (max-width:440px){
   .topin{gap:6px;padding:0 8px}
   .logo{width:28px;height:28px;flex:none}   /* 奶龙要留着，只是缩一圈，别藏起来 */
-  .brand{gap:0;font-size:13.5px;letter-spacing:0}
+  .brand{gap:4px;font-size:13.5px;letter-spacing:0}
   .brand>div{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .brand small{font-size:10px}
   .lamps{gap:2px}
@@ -458,6 +458,26 @@ details li{margin:5px 0}
 .mnote.ok{background:#E9F6E4;color:#2F7D43;border-color:#2F7D43}
 .mnote.bad{background:#FBDDDD;color:#D93A3A;border-color:#D93A3A}
 .key.hintkey{background:var(--frog-soft);box-shadow:0 4px 0 var(--ink),0 0 0 3px var(--frog-deep);animation:hitpop .9s ease infinite}
+/* 线上页（无板子 /api 资源）用的轻量开机动画：奶蛙蹦跶 + 跳音符 + 标题 */
+.bootfx-lite{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  background:radial-gradient(circle at 50% 42%,#FFF4C4 0%,#FFE066 38%,#FFD23D 100%);overflow:hidden}
+.bootfx-lite .bl-frog{width:min(62vw,240px);height:auto;filter:drop-shadow(0 10px 0 rgba(44,35,26,.18));animation:blHop 0.75s cubic-bezier(.3,1.6,.5,1) infinite}
+@keyframes blHop{0%,100%{transform:translateY(0) scale(1,1)}35%{transform:translateY(-26px) scale(.96,1.05)}70%{transform:translateY(0) scale(1.06,.94)}}
+.bootfx-lite .bl-title{font-size:25px;font-weight:900;letter-spacing:2px;color:#2C231A}
+.bootfx-lite .bl-sub{font-size:12.5px;font-weight:700;color:#6B5A3A;letter-spacing:1px}
+.bootfx-lite .bl-note{position:absolute;font-size:26px;font-weight:900;color:#2C231A;opacity:0;animation:blNote 1.8s linear infinite}
+.bootfx-lite .bl-note:nth-child(1){left:14%;top:22%;animation-delay:0s}
+.bootfx-lite .bl-note:nth-child(2){right:16%;top:30%;animation-delay:.45s}
+.bootfx-lite .bl-note:nth-child(3){left:22%;bottom:18%;animation-delay:.9s}
+.bootfx-lite .bl-note:nth-child(4){right:20%;bottom:24%;animation-delay:1.35s}
+@keyframes blNote{0%{opacity:0;transform:translateY(24px) rotate(-12deg) scale(.8)}25%{opacity:.9}75%{opacity:.8}100%{opacity:0;transform:translateY(-60px) rotate(10deg) scale(1.1)}}
+.bootfx-lite .bl-bar{width:120px;height:10px;border:2px solid #2C231A;border-radius:999px;background:#FFFCF2;overflow:hidden;box-shadow:0 3px 0 #2C231A}
+.bootfx-lite .bl-bar i{display:block;height:100%;width:0;background:#FFD23D;animation:blBar 2.4s ease forwards}
+@keyframes blBar{to{width:100%}}
+/* 旋律跟弹：本曲设定卡片、节拍点 */
+.gmcfg{margin:2px 0 10px;padding:8px 10px;border-radius:12px;border:1.5px dashed var(--ink);background:var(--frog-soft);font-size:12px;font-weight:700;color:var(--ink);line-height:1.55}
+.gmcfg b{color:#2F7D43}
+.mnote .beats{display:block;font-size:8.5px;color:var(--ink-mute);font-weight:700;letter-spacing:-1px}
 </style>
 </head>
 <body>
@@ -665,6 +685,7 @@ details li{margin:5px 0}
 
   <div class="card">
     <h2>旋律跟弹<em>小星星 · 两只老虎 · 生日快乐</em><img class="fv fv-h2 fv-hop" data-frog="奶跳蛙" alt=""></h2>
+    <div id="gmCfg" class="gmcfg">选曲后这里会显示本曲需要的 乐器 / 大调 / 八度，并自动帮你切换</div>
     <div class="songchips" id="gmSongs"></div>
     <div class="gamebar">
       <div class="seg" id="gmSpeed"><button data-d="slow" class="on">慢</button><button data-d="mid">中</button><button data-d="fast">快</button></div>
@@ -677,7 +698,7 @@ details li{margin:5px 0}
       <div id="mSub">选一首歌，点「开始」：先听一遍示范，再跟着亮起的键一个个弹</div>
     </div>
     <div class="melody-strip" id="mStrip"></div>
-    <div class="hint">每首歌用简谱音级写成「第几格」，按板上键盘、网页琴键、电脑键盘都算。弹对了那一格变绿并自动跳到下一个音；弹错了红一下并提示正确的那一格，不扣分也不重来。开始后板子 OLED 第 1 行会同步显示「游戏中」。</div>
+    <div class="hint">每首歌按原曲的拍子写：长音会拖长、短音会更快，示范和跟弹都按节奏走（音符格子的宽窄 = 拍数）。选曲会自动把板子切到这首歌需要的乐器、大调、八度；按对了会按原音符时值保持一下再出下一个音，弹错了红一下提示正确键。开始后 OLED 第 1 行显示「游戏中」。</div>
   </div>
 
 </div>
@@ -784,6 +805,23 @@ details li{margin:5px 0}
     setTimeout(function(){ fx.style.display='none'; sheets=[]; },430);
   }
 
+  /* 线上页（github.io）上没有板子的 /api/bootimg、/api/bootaudio：以前首帧 404
+     就只剩一张静态奶蛙。这里给线上页一段内嵌的轻量开机动画（纯 CSS/JS，不依赖板子资源）。 */
+  function runLite(){
+    if(gone || fx.querySelector('.bootfx-lite')) return;
+    var th=document.getElementById('bootThumb');
+    var box=document.createElement('div'); box.className='bootfx-lite';
+    box.innerHTML='<span class="bl-note">♪</span><span class="bl-note">♫</span><span class="bl-note">♪</span><span class="bl-note">♬</span>'+
+      '<img class="bl-frog" src="'+(th?th.src:'')+'" alt="奶蛙">'+
+      '<div class="bl-title">奶蛙 MIDI 键盘</div><div class="bl-sub">线上蓝牙版 · 正在准备键盘…</div>'+
+      '<div class="bl-bar"><i></i></div>';
+    fx.appendChild(box);
+    try{ fx.removeChild(cv); }catch(e){}
+    setTimeout(dismiss,2500);
+  }
+  var LITE = (location.protocol==='https:') || !/^(192\.168\.|10\.|127\.|localhost$)/.test(location.hostname||'');
+  if(LITE){ runLite(); return; }
+
   function draw(f){
     var s=(f/PER)|0, im=sheets[s]; if(!im||!im.ok) return;
     var k=f-s*PER;
@@ -836,7 +874,7 @@ details li{margin:5px 0}
       }
       load(i+1);
     };
-    im.onerror=function(){ if(!gone) setTimeout(dismiss,700); };
+    im.onerror=function(){ if(!gone){ runLite(); } };
     im.src='/api/bootimg?i='+i;
   }
 
@@ -1111,8 +1149,26 @@ function log(kind,msg){
 }
 function clearLog(){ logBox.innerHTML=''; }
 function setDot(id,ok){ const el=document.getElementById(id); if(!el) return; el.classList.toggle('on',ok===true); el.classList.toggle('err',ok===false); el.classList.toggle('wait',ok===null); }
-/* 「蓝牙」按钮本身就是一盏灯：连上=绿，断开/连不上=红，搜索中=橙，主动关掉=灰 */
-function bleLamp(ok){ setDot('btnBle', ok); }
+/* 「蓝牙」按钮本身就是一盏灯：连上=绿，断开/连不上=红，搜索中=橙，主动关掉=灰。
+   除了切 class，圆点颜色直接写内联样式兜底 —— 有些手机浏览器对 button 里的
+   class 样式反应慢/被覆盖，之前就出现过"明明连上了灯还是灰的"。 */
+let bleLampState=undefined;
+function bleLamp(ok){
+  bleLampState=ok;
+  setDot('btnBle', ok);
+  const el=document.getElementById('btnBle'); if(!el) return;
+  const dot=el.querySelector('i');
+  const col = ok===true?'#83CC73':(ok===false?'#FF4D4D':(ok===null?'#E8A33D':'#D9CFBA'));
+  if(dot){ dot.style.background=col; dot.style.boxShadow = ok===true?'0 0 0 2px rgba(131,204,115,.4)':(ok===false?'0 0 0 2px rgba(255,77,77,.3)':(ok===null?'0 0 0 2px rgba(232,163,61,.32)':'none')); }
+  el.style.background = ok===true?'#E6F7DF':'';
+  el.style.color = ok===true?'#2C231A':'';
+}
+/* 每 0.5s 对着真实链路状态校准一次，保证灯永远跟"是否连着"一致 */
+function bleLampSync(){
+  if(Net.kind==='ble' && Net.ready){ if(bleLampState!==true) bleLamp(true); }
+  else if(Net.kind==='ble' && !Net.ready){ if(bleLampState!==false) bleLamp(false); }
+  else if(bleLampState===true){ bleLamp(bleWant?false:undefined); }
+}
 
 /* =========================================================================
  *  传输层：WebSocket（板子热点） / Web Bluetooth（BLE）
@@ -1283,7 +1339,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1219b';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1316,7 +1372,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1219b';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -1983,23 +2039,63 @@ function buildPitchRef(){
 }
 
 /* =======================================================================
- *  旋律跟弹：跟着亮起的键弹整首小曲（seq 里是 0~14 的音级索引）
- *  选曲 → 点开始 → 先示范一遍（板载喇叭替弹）→ 轮到玩家逐音跟弹
+ *  旋律跟弹（按原曲节奏版）
+ *  每首歌带自己的：乐器 / 大调 / 八度 / BPM / 音符序列 [[音级0~14, 拍数], ...]
+ *  选曲自动切板子参数；示范按拍子弹；跟弹按对后按该音拍数保持再出下一个音
  * ======================================================================= */
-const GM_SPEED={slow:560, mid:400, fast:270};
+const GM_SPEED={slow:1.35, mid:1.0, fast:0.75};   /* 拍长倍率：慢↔快 */
 const GM_SONGS=[
-  /* 小星星：1 1 5 5 6 6 5 | 4 4 3 3 2 2 1 | 4 4 3 3 2 2 1 | 0 0 4 4 5 5 4 | 3 3 2 2 1 1 0（C 大调，移调 0） */
-  {n:'小星星', seq:[0,0,4,4,5,5,4, 3,3,2,2,1,1,0, 4,4,3,3,2,2,1, 4,4,3,3,2,2,1, 0,0,4,4,5,5,4, 3,3,2,2,1,1,0]},
-  /* 两只老虎：用移调 +6 起（G 调），结尾低 2 落在第 2 格 */
-  {n:'两只老虎', seq:[6,7,8,6, 6,7,8,6, 8,9,10, 8,9,10, 10,11,10,9,8,6, 10,11,10,9,8,6, 1,1,6, 1,1,6]},
-  /* 生日快乐：5 5 6 5 1' 7 | 5 5 6 5 2' 1' | 5 5 5' 3' 1' 7 6 | 4 4 3 1 2 1 */
-  {n:'生日快乐', seq:[4,4,5,4,7,6, 4,4,5,4,8,7, 4,4,11,9,7,6,5, 3,3,2,0,1,0]},
-  /* 欢乐颂 */
-  {n:'欢乐颂', seq:[2,2,3,4,4,3,2,1,0,0,1,2,2,1,1, 2,2,3,4,4,3,2,1,0,0,1,2,1,0,0]},
-  /* 茉莉花 */
-  {n:'茉莉花', seq:[2,2,4,5,7,7,5,4, 4,5,4,2,1,2,1,0, 0,1,2,4,5,4,2,1,2,0,1,2,1,0]}
+  {n:'小星星', inst:0, maj:0, oct:5, bpm:100,
+   seq:[[0,1],[0,1],[4,1],[4,1],[5,1],[5,1],[4,2],
+        [3,1],[3,1],[2,1],[2,1],[1,1],[1,1],[0,2],
+        [4,1],[4,1],[3,1],[3,1],[2,1],[2,1],[1,2],
+        [4,1],[4,1],[3,1],[3,1],[2,1],[2,1],[1,2],
+        [0,1],[0,1],[4,1],[4,1],[5,1],[5,1],[4,2],
+        [3,1],[3,1],[2,1],[2,1],[1,1],[1,1],[0,2]]},
+  {n:'两只老虎', inst:0, maj:0, oct:5, bpm:112,
+   seq:[[0,1],[1,1],[2,1],[0,1],[0,1],[1,1],[2,1],[0,1],
+        [2,1],[3,1],[4,2],[2,1],[3,1],[4,2],
+        [4,1],[5,1],[4,1],[3,1],[2,1],[0,1],[4,1],[5,1],[4,1],[3,1],[2,1],[0,1],
+        [1,1],[1,1],[0,2],[1,1],[1,1],[0,2]]},
+  {n:'生日快乐', inst:0, maj:5, oct:5, bpm:96,
+   seq:[[4,0.75],[4,0.25],[5,1],[4,1],[7,1],[6,2],
+        [4,0.75],[4,0.25],[5,1],[4,1],[8,1],[7,2],
+        [4,0.75],[4,0.25],[11,1],[9,1],[7,1],[6,1],[5,2],
+        [3,0.75],[3,0.25],[2,1],[0,1],[1,1],[0,2]]},
+  {n:'欢乐颂', inst:48, maj:0, oct:5, bpm:120,
+   seq:[[2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[2,1.5],[1,0.5],[1,2],
+        [2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[1,1.5],[0,0.5],[0,2]]},
+  {n:'茉莉花', inst:'古筝', maj:0, oct:5, bpm:88,
+   seq:[[2,1],[2,1],[4,1],[5,1],[7,1],[7,1],[5,1],[4,2],
+        [4,1],[5,1],[4,1],[2,1],[1,1],[2,1],[1,1],[0,2],
+        [0,1],[1,1],[2,1],[4,1],[5,1],[4,1],[2,1],[1,1],[2,1],[0,1],[1,1],[2,1],[1,1],[0,3]]}
 ];
-const GM={run:false, song:0, idx:0, phase:'idle', speed:'slow', timers:[], lastWebIdx:-1};
+const GM={run:false, song:0, idx:0, phase:'idle', speed:'slow', timers:[], lastWebIdx:-1, locked:false};
+
+/* 曲目里乐器既可以写 GM 编号，也可以按名字找（防止编号对不上） */
+function gmInstIdx(s){
+  if(typeof s==='number') return s;
+  const k=INST_NAMES.findIndex(function(n){ return n.indexOf(s)>=0; });
+  return k<0?0:k;
+}
+function gmBeatMs(){ const s=GM_SONGS[GM.song]; return (60000/s.bpm)*GM_SPEED[GM.speed]; }
+
+/* 显示「本曲设定」并自动把板子切到这首歌要的 乐器 / 大调 / 八度 */
+function gmApplyCfg(silent){
+  const s=GM_SONGS[GM.song]; const inst=gmInstIdx(s.inst);
+  const need='本曲需要：<b>'+(INST_NAMES[inst]||inst)+'</b> · <b>'+MAJOR_NAMES[s.maj]+' 大调</b> · <b>八度 '+s.oct+'</b>';
+  const cfg=document.getElementById('gmCfg');
+  let tail='';
+  if(Net.ready){
+    sendParam(P.INSTRUMENT,inst); sendParam(P.MAJOR,s.maj); sendParam(P.OCTAVE,s.oct);
+    pIns=inst; pMaj=s.maj; pOct=s.oct; syncParams();
+    tail=' <b>✓ 已自动切换</b>';
+  }else{
+    tail='（还没连上板子：连上后选曲会自动切；也可在「演奏」页手动调好）';
+  }
+  if(cfg) cfg.innerHTML=need+tail;
+  if(!silent) log('sy','旋律跟弹设定：'+GM_SONGS[GM.song].n+' → '+(INST_NAMES[inst]||inst)+' / '+MAJOR_NAMES[s.maj]+'大调 / 八度'+s.oct);
+}
 
 function gmClearTimers(){
   GM.timers.forEach(clearTimeout); GM.timers=[];
@@ -2018,13 +2114,17 @@ function gmDraw(){
   const box=document.getElementById('mStrip'); if(!box) return;
   const seq=GM_SONGS[GM.song].seq;
   box.innerHTML='';
-  seq.forEach(function(k,i){
+  seq.forEach(function(nb,i){
+    const k=nb[0], bt=nb[1];
     const d=document.createElement('div');
-    d.className='mnote'+(GM.run&&i<GM.idx?' ok':'')+(GM.run&&i===GM.idx?' cur':'');
-    d.innerHTML='<b>'+noteName(noteOf(k))+'</b><s>'+(i+1)+'</s>';
+    d.className='mnote'+(GM.run&&i<GM.idx?' ok':'')+(GM.run&&i===GM.idx&&!GM.locked?' cur':'');
+    /* 音符格子宽度跟拍数走：一眼能看出哪里是长音、哪里是快音 */
+    const w=Math.max(42, 26+bt*26);
+    d.style.flex='none'; d.style.minWidth=w+'px'; d.style.padding='6px '+(bt>=2?'10px':'6px');
+    d.innerHTML='<b>'+noteName(noteOf(k))+'</b><s>'+(i+1)+'</s>'+(bt>=1.5?'<span class="beats">'+(bt>=2?('♩×'+bt):'♩·½')+'</span>':'');
     box.appendChild(d);
   });
-  const cur=GM.run?box.children[GM.idx]:null;
+  const cur=(GM.run&&!GM.locked)?box.children[GM.idx]:null;
   if(cur){ try{ cur.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'}); }catch(_){} }
 }
 function gmRenderSongs(){
@@ -2039,60 +2139,59 @@ function gmRenderSongs(){
 }
 function gmPick(i){
   gmClearTimers();
-  GM.song=i; GM.idx=0; gmRenderSongs();
+  GM.song=i; GM.idx=0; GM.locked=false; gmRenderSongs();
+  gmApplyCfg(false);
   document.getElementById('mNow').textContent='♪';
-  document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》，点「开始」听示范再跟弹';
+  document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》（'+GM_SONGS[i].bpm+' BPM），点「开始」听示范再跟弹';
   gmDraw();
-  if(GM.run){ gmDemo(); appSync(); }
+  if(GM.run){ GM.phase='demo'; gmDemo(); appSync(); }
 }
-/* 示范阶段：逐音用 KEY_NOTE 让板子喇叭替弹（琴键同步高亮），每音后等半拍再下一个 */
+/* 示范：按原曲拍子逐音弹（长音拖住、短音快过），用 KEY_NOTE 让板子喇叭替弹 */
 function gmDemo(){
   gmClearTimers();
-  const seq=GM_SONGS[GM.song].seq;
-  const beat=GM_SPEED[GM.speed];
-  GM.phase='demo'; GM.idx=0;
+  const seq=GM_SONGS[GM.song].seq, beat=gmBeatMs();
+  GM.phase='demo'; GM.idx=0; GM.locked=false;
   document.getElementById('bGmDemo').textContent='重听';
-  document.getElementById('mSub').textContent='听示范…（《'+GM_SONGS[GM.song].n+'》，共 '+seq.length+' 个音）';
+  document.getElementById('mSub').textContent='听示范…（《'+GM_SONGS[GM.song].n+'》，'+GM_SONGS[GM.song].bpm+' BPM，共 '+seq.length+' 个音）';
   let t=0;
-  seq.forEach(function(k,i){
+  seq.forEach(function(nb,i){
+    const k=nb[0], dur=Math.max(80, nb[1]*beat);
     GM.timers.push(setTimeout(function(){
       if(!GM.run && GM.phase!=='preview') return;
       gmNoteOff();
       GM.idx=i; gmDraw();
       document.getElementById('mNow').textContent=noteName(noteOf(k));
-      sendKeyNote(k,100,1); GM.lastWebIdx=k;
-      gmHint(k);
-      GM.timers.push(setTimeout(function(){ if(GM.lastWebIdx===k){ gmNoteOff(); gmHint(-1); } }, Math.max(120,beat*0.72)));
-      if(i===seq.length-1){
-        GM.timers.push(setTimeout(function(){
-          if(!GM.run) return;
-          GM.phase='play'; GM.idx=0; gmDraw();
-          gmShowHint();
-        }, beat));
-      }
+      sendKeyNote(k,100,1); GM.lastWebIdx=k; gmHint(k);
+      GM.timers.push(setTimeout(function(){ if(GM.lastWebIdx===k){ gmNoteOff(); gmHint(-1); } }, Math.max(70, dur*0.88)));
     }, t));
-    t += beat;
+    t += dur;
   });
+  GM.timers.push(setTimeout(function(){
+    if(!GM.run) return;
+    GM.phase='play'; GM.idx=0; GM.locked=false; gmDraw(); gmShowHint();
+  }, t + beat*0.6));
 }
 function gmShowHint(){
-  if(!GM.run||GM.phase!=='play') return;
+  if(!GM.run||GM.phase!=='play'||GM.locked) return;
   const seq=GM_SONGS[GM.song].seq;
-  const k=seq[GM.idx];
+  const nb=seq[GM.idx]; if(!nb) return;
+  const k=nb[0];
   if(k<0||k>14) return;
   gmHint(k);
   document.getElementById('mNow').textContent=noteName(noteOf(k));
-  document.getElementById('mSub').textContent='请弹出亮起的这个音（第 '+(GM.idx+1)+' / '+seq.length+' 个）';
+  document.getElementById('mSub').textContent='第 '+(GM.idx+1)+' / '+seq.length+' 个音 · '+nb[1]+' 拍，按亮起的那一格';
 }
 function gmStart(){
   if(GM.run){ gmStop(); return; }
   gmClearTimers();
-  GM.run=true; GM.idx=0; GM.phase='demo';
+  gmApplyCfg(false);
+  GM.run=true; GM.idx=0; GM.locked=false; GM.phase='demo';
   document.getElementById('bGm').textContent='结束';
   gmDraw(); gmDemo(); appSync();
   log('sy','旋律跟弹开始：'+GM_SONGS[GM.song].n);
 }
 function gmStop(){
-  GM.run=false; GM.phase='idle';
+  GM.run=false; GM.phase='idle'; GM.locked=false;
   gmClearTimers();
   document.getElementById('bGm').textContent='开始';
   document.getElementById('bGmDemo').textContent='听示范';
@@ -2101,69 +2200,77 @@ function gmStop(){
   gmDraw(); appSync();
   log('sy','旋律跟弹结束');
 }
-/* 判断玩家按下的一格：对了前进，错了红一下并提示正确键 */
+function gmWin(){
+  document.getElementById('mNow').textContent='🎉';
+  document.getElementById('mSub').textContent='弹完啦！《'+GM_SONGS[GM.song].n+'》通关，换一首或点「开始」再来';
+  bumpFrog(document.querySelector('.fv[data-frog="奶神"]'),'fv-jump-once');
+  GM.run=false; GM.phase='idle'; GM.locked=false; gmClearTimers();
+  document.getElementById('bGm').textContent='开始';
+  document.getElementById('bGmDemo').textContent='听示范';
+  gmDraw(); appSync();
+  log('sy','旋律跟弹通关：'+GM_SONGS[GM.song].n);
+}
+/* 判断玩家按下的一格：对了按拍数保持后再走下一个音；错了红一下提示正确键 */
 function gmJudge(idx){
-  if(!GM.run||GM.phase!=='play') return;
+  if(!GM.run||GM.phase!=='play'||GM.locked) return;
   const seq=GM_SONGS[GM.song].seq;
-  const want=seq[GM.idx];
+  const nb=seq[GM.idx]; if(!nb) return;
+  const want=nb[0];
   const box=document.getElementById('mStrip');
   const cell=box?box.children[GM.idx]:null;
-  if(idx===want){
-    GM.idx++;
-    if(GM.idx>=seq.length){
-      document.getElementById('mNow').textContent='🎉';
-      document.getElementById('mSub').textContent='弹完啦！《'+GM_SONGS[GM.song].n+'》通关，换一首或点「开始」再来';
-      bumpFrog(document.querySelector('.fv[data-frog="奶神"]'),'fv-jump-once');
-      GM.run=false; GM.phase='idle'; gmClearTimers();
-      document.getElementById('bGm').textContent='开始';
-      document.getElementById('bGmDemo').textContent='听示范';
-      gmDraw(); appSync();
-      log('sy','旋律跟弹通关：'+GM_SONGS[GM.song].n);
-      return;
-    }
-    gmDraw(); gmShowHint();
-  }else{
+  if(idx!==want){
     if(cell){
       cell.classList.remove('bad'); void cell.offsetWidth; cell.classList.add('bad');
       GM.timers.push(setTimeout(function(){ cell.classList.remove('bad'); }, 420));
     }
     document.getElementById('mSub').textContent='按错啦～正确是亮起的那一格：'+noteName(noteOf(want))+'（第 '+(GM.idx+1)+' 个）';
     gmHint(want);
+    return;
   }
+  /* 按对了：按这个音的拍数保持一下再进下一个，节奏才跟原曲一致 */
+  const hold=Math.max(120, nb[1]*gmBeatMs()*0.92);
+  GM.locked=true;
+  gmNoteOff();
+  if(cell){ cell.classList.remove('cur'); cell.classList.add('ok'); }
+  document.getElementById('mNow').textContent=noteName(noteOf(want));
+  document.getElementById('mSub').textContent='✓ 对！保持 '+nb[1]+' 拍…';
+  GM.idx++;
+  GM.timers.push(setTimeout(function(){
+    if(!GM.run||GM.phase!=='play') return;
+    GM.locked=false;
+    if(GM.idx>=seq.length){ gmWin(); return; }
+    gmDraw(); gmShowHint();
+  }, hold));
 }
 /* 不开始、只试听当前曲目的示范（GM.phase='preview'） */
 function gmPreview(){
   if(GM.run){ gmDemo(); return; }
   gmClearTimers();
-  const seq=GM_SONGS[GM.song].seq, beat=GM_SPEED[GM.speed];
+  const seq=GM_SONGS[GM.song].seq, beat=gmBeatMs();
   GM.phase='preview'; GM.idx=0;
   document.getElementById('mSub').textContent='听示范…（仅试听，没开始游戏）';
   let t=0;
-  seq.forEach(function(k,i){
+  seq.forEach(function(nb,i){
+    const k=nb[0], dur=Math.max(80, nb[1]*beat);
     GM.timers.push(setTimeout(function(){
       if(GM.phase!=='preview') return;
       gmNoteOff();
-      GM.idx=i;
       const box=document.getElementById('mStrip');
-      if(box){ for(let c=0;c<box.children.length;c++) box.children[c].classList.toggle('cur',c===i); }
-      const cell=box?box.children[i]:null; if(cell) cell.classList.add('ok');
+      if(box){ for(let c=0;c<box.children.length;c++){ box.children[c].classList.toggle('cur',c===i); box.children[c].classList.toggle('ok',c<i); } }
       document.getElementById('mNow').textContent=noteName(noteOf(k));
       sendKeyNote(k,100,1); GM.lastWebIdx=k; gmHint(k);
       GM.timers.push(setTimeout(function(){
-        gmNoteOff();
+        gmNoteOff(); gmHint(-1);
         const box2=document.getElementById('mStrip'); if(box2&&box2.children[i]) box2.children[i].classList.remove('cur');
-        gmHint(-1);
-      }, Math.max(120,beat*0.72)));
-      if(i===seq.length-1){
-        GM.timers.push(setTimeout(function(){
-          GM.phase='idle'; GM.idx=0; gmDraw();
-          document.getElementById('mNow').textContent='♪';
-          document.getElementById('mSub').textContent='示范结束，点「开始」正式跟弹';
-        }, beat));
-      }
+      }, Math.max(70, dur*0.88)));
     }, t));
-    t += beat;
+    t += dur;
   });
+  GM.timers.push(setTimeout(function(){
+    GM.phase='idle'; GM.idx=0; gmDraw();
+    document.getElementById('mNow').textContent='♪';
+    document.getElementById('mSub').textContent='示范结束，点「开始」正式跟弹';
+  }, t + beat*0.4));
 }
 
 /* =========================================================================
@@ -2402,6 +2509,7 @@ document.getElementById('bGm').addEventListener('click',gmStart);
 document.getElementById('bGmDemo').addEventListener('click',gmPreview);
 gmRenderSongs();
 gmDraw();
+gmApplyCfg(true);
 /* 应用状态心跳：游戏在跑时每 1.5s 重发 APP_STATE，OLED 顶栏才不会被 4s 有效窗刷回待机 */
 setInterval(appSync,1500);
 document.getElementById('bHello').addEventListener('click',sendHello);
@@ -2467,7 +2575,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=bleSupported()?'未连接':'仅热点';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1219b';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
@@ -2500,7 +2608,7 @@ document.getElementById('btnBle').addEventListener('click',bleClick);
   });
 })();
 
-setInterval(function(){ if(listenBusy) return; if(!Net.ready){ setDot('dStm',null); return; } if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
+setInterval(function(){ bleLampSync(); if(listenBusy) return; if(!Net.ready){ setDot('dStm',null); return; } if(Date.now()-lastRxTs>2500) setDot('dStm',false); },500);
 setInterval(function(){ if(mp3Playing) pollMp3(); },5000);
 window.addEventListener('beforeunload',function(){
   bleWant=false;
