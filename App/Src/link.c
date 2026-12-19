@@ -347,6 +347,14 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 {
 	uint8_t ack[2];
 
+	/* 只要有人要弹琴（网页按键 / 曲库演奏），而芯片还停在 MP3 解码模式，
+	   先立刻切回 MIDI。否则 MIDI 字节会被当作 MP3 码流吃掉，表现为"完全不出声"。 */
+	if (audio_mode &&
+	    (type == LINK_T_KEY_NOTE || type == LINK_T_NOTE || type == LINK_T_MIDI_RAW))
+	{
+		link_audio_switch(0);
+	}
+
 	switch (type)
 	{
 	case LINK_T_MIDI_RAW:

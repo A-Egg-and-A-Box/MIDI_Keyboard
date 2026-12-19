@@ -1354,7 +1354,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1219b';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1219c';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1387,7 +1387,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1219b';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1219c';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2155,11 +2155,22 @@ function gmRenderSongs(){
 function gmPick(i){
   gmClearTimers();
   GM.song=i; GM.idx=0; GM.locked=false; gmRenderSongs();
-  gmApplyCfg(false);
   document.getElementById('mNow').textContent='♪';
-  document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》（'+GM_SONGS[i].bpm+' BPM），点「开始」听示范再跟弹';
+  document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》（'+GM_SONGS[i].bpm+' BPM），正在试听示范…';
   gmDraw();
-  if(GM.run){ GM.phase='demo'; gmDemo(); appSync(); }
+  /* 选曲就自动把板子切到这首歌的 乐器/大调/八度，并立刻放一遍示范。
+     以前只切参数不出声，要再点「听示范」才会响，看着就像"放不了歌"。 */
+  if(GM.run){ GM.phase='demo'; gmApplyCfg(false); gmDemo(); appSync(); }
+  else { gmPreview(); }
+}
+/* 每次示范/开始前先把板子从 MP3 模式拉回 MIDI 模式并清掉残留音，
+   否则刚在曲库放过歌，KEY_NOTE 会被 VS1053 当成 MP3 数据吞掉，完全没声 */
+function gmEnsureMidi(){
+  if(!Net.ready) return false;
+  if(mp3Playing && typeof stopMp3==='function'){ try{ stopMp3(); }catch(e){} }
+  send(build(0x10,[0]));   /* AUDIO_CTL 0 = 退出 MP3 模式、重新加载 MIDI 补丁 */
+  send(build(0x0E,[]));    /* PANIC = 所有通道 All Notes Off */
+  return true;
 }
 /* 示范：按原曲拍子逐音弹（长音拖住、短音快过），用 KEY_NOTE 让板子喇叭替弹 */
 function gmDemo(){
@@ -2200,6 +2211,11 @@ function gmStart(){
   if(GM.run){ gmStop(); return; }
   gmClearTimers();
   gmApplyCfg(false);
+  gmEnsureMidi();
+  if(!Net.ready){
+    document.getElementById('mSub').textContent='还没连上板子：请刷新页面/等顶栏「连接」「STM32」变绿后再开始';
+    return;
+  }
   GM.run=true; GM.idx=0; GM.locked=false; GM.phase='demo';
   document.getElementById('bGm').textContent='结束';
   gmDraw(); gmDemo(); appSync();
@@ -2259,10 +2275,16 @@ function gmJudge(idx){
 }
 /* 不开始、只试听当前曲目的示范（GM.phase='preview'） */
 function gmPreview(){
-  if(GM.run){ gmDemo(); return; }
+  if(GM.run){ gmApplyCfg(false); gmEnsureMidi(); gmDemo(); return; }
   gmClearTimers();
+  gmApplyCfg(false);          /* 试听也自动切乐器/大调/八度，不再依赖之前是否点过曲名 */
+  gmEnsureMidi();
   const seq=GM_SONGS[GM.song].seq, beat=gmBeatMs();
   GM.phase='preview'; GM.idx=0;
+  if(!Net.ready){
+    document.getElementById('mSub').textContent='还没连上板子：请刷新页面/等顶栏「连接」「STM32」变绿后再点';
+    gmDraw(); return;
+  }
   document.getElementById('mSub').textContent='听示范…（仅试听，没开始游戏）';
   let t=0;
   seq.forEach(function(nb,i){
@@ -2590,7 +2612,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1219b';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1219c';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
