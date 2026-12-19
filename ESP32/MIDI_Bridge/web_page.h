@@ -1180,6 +1180,12 @@ function bleLamp(ok){
 }
 /* 每 0.5s 对着真实链路状态校准一次，保证灯永远跟"是否连着"一致 */
 function bleLampSync(){
+  /* 有的安卓机蓝牙已经悄悄断了但 gattserverdisconnected 事件不触发，
+     这里主动读一次 gatt.connected，发现断了立刻走自动重连，避免发送队列卡死 */
+  if(Net.kind==='ble' && Net.ready && Net.dev && Net.dev.gatt && Net.dev.gatt.connected===false){
+    Net.ready=false; setDot('dWs',false); setDot('dStm',null);
+    if(bleWant){ bleLamp(false); bleRetryN=0; bleScheduleRetry(); }
+  }
   if(Net.kind==='ble' && Net.ready){ if(bleLampState!==true) bleLamp(true); }
   else if(Net.kind==='ble' && !Net.ready){ if(bleLampState!==false) bleLamp(false); }
   else if(bleLampState===true){ bleLamp(bleWant?false:undefined); }
@@ -1354,7 +1360,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1219c';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1219d';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1387,7 +1393,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1219c';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1219d';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -1426,17 +1432,26 @@ async function bleRun(){
         const n=Math.min(Net.mtu, b.length-off);
         const cs=b.subarray(off, off+n);
         try{
-          if(Net.chRx.writeValueWithoutResponse) await Net.chRx.writeValueWithoutResponse(cs);
-          else await Net.chRx.writeValue(cs);
+          /* 单次写入加超时：安卓 BLE 偶尔 writeValue 返回的 Promise 永远不 resolve，
+             会把 Net.busy 永久卡在 true，之后所有提示音/按键帧全堵死在队列里。
+             超时就判链路失效，断开走自动重连。 */
+          const wr = (Net.chRx.writeValueWithoutResponse ? Net.chRx.writeValueWithoutResponse(cs) : Net.chRx.writeValue(cs));
+          const to = new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('蓝牙写入超时')); }, 1200); });
+          await Promise.race([wr, to]);
           off+=n;
         }catch(e){
-          if(Net.mtu>20){ Net.mtu=20; log('sy','蓝牙单包太长，降到 20 字节重发'); continue; }
+          if(Net.mtu>20 && !(e && /超时/.test(e.message||''))){ Net.mtu=20; log('sy','蓝牙单包太长，降到 20 字节重发'); continue; }
           throw e;
         }
       }
     }
   }catch(e){
     log('er','蓝牙发送失败：'+(e&&e.message?e.message:e));
+    if(Net.kind==='ble'){
+      Net.ready=false; Net.q.length=0; setDot('dWs',false); setDot('dStm',null); bleLamp(false);
+      try{ if(Net.dev && Net.dev.gatt) Net.dev.gatt.disconnect(); }catch(_){}
+      if(bleWant){ bleRetryN=0; bleScheduleRetry(); }
+    }
   }
   Net.busy=false;
 }
@@ -1545,6 +1560,9 @@ function togglePause(){ if(plState===1) songCtl('pause'); else if(plState===2) s
  *  MP3：播放器 + 进度条拖动
  * ======================================================================= */
 let mp3Timer=null, mp3Dur=0, mp3Pos=0, mp3Br=0, mp3Playing=false, mp3Paused=false;
+/* 曲库正在放歌（播放或暂停）时，VS1053 处于 MP3 解码模式，不能叠 MIDI 提示音/参数，
+   否则要么出杂音要么把正在放的歌打断。游戏里的「听示范」遇到这种情况自动静音。 */
+function mp3Busy(){ return !!(mp3Playing || mp3Paused); }
 let seeking=false, seekHold=0;
 
 function loadMp3(){
@@ -1756,9 +1774,19 @@ const GR_DIFF={
   hard:{max:10,bpmLo:80, bpmHi:150, rest:0.35}
 };
 
+/* 游戏自动提示音统一走这里：离线/未连接时明确报错；发一次 + 150ms 补发一次
+   （蓝牙偶发丢帧时第二次能补上）；末端再按 holdMs 松开发音。 */
+function clueTone(idx, holdMs, retry){
+  if(!Net.ready){ log('er','提示音没发出去：板子还没连上'); return; }
+  sendKeyNote(idx,100,1);
+  if(retry) setTimeout(function(){ if(Net.ready) sendKeyNote(idx,100,1); }, 150);
+  setTimeout(function(){ if(Net.ready) sendKeyNote(idx,0,0); }, Math.max(200, holdMs));
+}
+
 function grStart(){
   if(GR.run){ grStop(); return; }
   GR.run=true; GR.level=1; GR.best=1; GR.streak=0;
+  if(Net.ready && !mp3Busy()) gmEnsureMidi();   /* 防止芯片停在 MP3 模式导致提示音全哑 */
   document.getElementById('bRhythm').textContent='结束';
   document.getElementById('rLevel').textContent='1';
   document.getElementById('rStreak').textContent='0';
@@ -1810,8 +1838,8 @@ function grPlay(){
     const t=setTimeout(function(){
       grHighlight(i);
       if(b===1){
-        sendKeyNote(GR.rhKey,100,1);
-        setTimeout(function(){ sendKeyNote(GR.rhKey,0,0); }, GR.beatDur*0.55);
+        clueTone(GR.rhKey, Math.max(220, GR.beatDur*0.62), GR.beatDur>420);
+        log('tx','节奏提示音 '+noteName(noteOf(GR.rhKey)));
       }
     }, i*GR.beatDur);
     GR.timers.push(t);
@@ -1909,6 +1937,7 @@ function playables(){ const a=[]; for(let i=0;i<15;i++) if(noteOf(i)<=127) a.pus
 function gpStart(){
   if(GP.run){ gpStop(); return; }
   GP.run=true; GP.level=1; GP.best=1; GP.streak=0; GP.phase='play';
+  if(Net.ready && !mp3Busy()) gmEnsureMidi();   /* 确保在 MIDI 模式，提示音才能响 */
   document.getElementById('bPitch').textContent='结束';
   document.getElementById('pLevel').textContent='1';
   document.getElementById('pStreak').textContent='0';
@@ -1932,12 +1961,10 @@ function gpPlayChord(){
   /* 和弦逐个错开 35ms 下发，避免多帧同时挤进 UART 环；
      每个音在 +180ms 再补发一次 NoteOn，丢帧也能被第二次补上，防止个别音哑掉 */
   GP.targets.forEach(function(i,k){
-    const off=k*35;
-    setTimeout(function(){ sendKeyNote(i,100,1); }, off);
-    setTimeout(function(){ sendKeyNote(i,0,0); }, off+420);
-    setTimeout(function(){ sendKeyNote(i,100,1); }, off+180);
-    setTimeout(function(){ sendKeyNote(i,0,0); }, off+600);
+    const off=k*45;
+    setTimeout(function(){ clueTone(i, 560, true); }, off);
   });
+  log('tx','听音提示：'+GP.targets.map(function(i){ return noteName(noteOf(i)); }).join(' + '));
 }
 function gpNext(){
   if(!GP.run) return;
@@ -2080,7 +2107,9 @@ const GM_SONGS=[
   {n:'欢乐颂', inst:48, maj:0, oct:5, bpm:120,
    seq:[[2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[2,1.5],[1,0.5],[1,2],
         [2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[1,1.5],[0,0.5],[0,2]]},
-  {n:'茉莉花', inst:'古筝', maj:0, oct:5, bpm:88,
+  /* 慢/中/快三档再乘 1.35/1.0/0.75；默认「慢」实际速度 = bpm/1.35。
+     茉莉花原来写 88，实际只有 65 BPM，听着拖；改成 120 → 默认约 89 BPM，接近原曲感觉。 */
+  {n:'茉莉花', inst:'古筝', maj:0, oct:5, bpm:120,
    seq:[[2,1],[2,1],[4,1],[5,1],[7,1],[7,1],[5,1],[4,2],
         [4,1],[5,1],[4,1],[2,1],[1,1],[2,1],[1,1],[0,2],
         [0,1],[1,1],[2,1],[4,1],[5,1],[4,1],[2,1],[1,1],[2,1],[0,1],[1,1],[2,1],[1,1],[0,3]]}
@@ -2101,7 +2130,9 @@ function gmApplyCfg(silent){
   const need='本曲需要：<b>'+(INST_NAMES[inst]||inst)+'</b> · <b>'+MAJOR_NAMES[s.maj]+' 大调</b> · <b>八度 '+s.oct+'</b>';
   const cfg=document.getElementById('gmCfg');
   let tail='';
-  if(Net.ready){
+  if(mp3Busy()){
+    tail='（曲库正在放歌：暂不自动切参数，避免打断音乐）';
+  }else if(Net.ready){
     sendParam(P.INSTRUMENT,inst); sendParam(P.MAJOR,s.maj); sendParam(P.OCTAVE,s.oct);
     pIns=inst; pMaj=s.maj; pOct=s.oct; syncParams();
     tail=' <b>✓ 已自动切换</b>';
@@ -2156,18 +2187,23 @@ function gmPick(i){
   gmClearTimers();
   GM.song=i; GM.idx=0; GM.locked=false; gmRenderSongs();
   document.getElementById('mNow').textContent='♪';
-  document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》（'+GM_SONGS[i].bpm+' BPM），正在试听示范…';
   gmDraw();
   /* 选曲就自动把板子切到这首歌的 乐器/大调/八度，并立刻放一遍示范。
      以前只切参数不出声，要再点「听示范」才会响，看着就像"放不了歌"。 */
-  if(GM.run){ GM.phase='demo'; gmApplyCfg(false); gmDemo(); appSync(); }
+  if(GM.run){
+    if(mp3Busy()){
+      GM.phase='idle';
+      document.getElementById('mSub').textContent='曲库正在放歌：示范已静音，不会串音；先到曲库停止再跟弹';
+      return;
+    }
+    GM.phase='demo'; gmApplyCfg(false); gmDemo(); appSync();
+  }
   else { gmPreview(); }
 }
-/* 每次示范/开始前先把板子从 MP3 模式拉回 MIDI 模式并清掉残留音，
-   否则刚在曲库放过歌，KEY_NOTE 会被 VS1053 当成 MP3 数据吞掉，完全没声 */
+/* 每次示范/开始前先把板子从 MP3 模式拉回 MIDI 模式并清掉残留音。
+   注意：调用前必须先确认 !mp3Busy()，绝不能把用户正在放的曲库音乐抢停。 */
 function gmEnsureMidi(){
   if(!Net.ready) return false;
-  if(mp3Playing && typeof stopMp3==='function'){ try{ stopMp3(); }catch(e){} }
   send(build(0x10,[0]));   /* AUDIO_CTL 0 = 退出 MP3 模式、重新加载 MIDI 补丁 */
   send(build(0x0E,[]));    /* PANIC = 所有通道 All Notes Off */
   return true;
@@ -2175,6 +2211,11 @@ function gmEnsureMidi(){
 /* 示范：按原曲拍子逐音弹（长音拖住、短音快过），用 KEY_NOTE 让板子喇叭替弹 */
 function gmDemo(){
   gmClearTimers();
+  if(mp3Busy()){
+    GM.phase='idle'; GM.idx=0;
+    document.getElementById('mSub').textContent='曲库正在放歌：示范已静音，不会串音；先到曲库停止再跟弹';
+    gmDraw(); return;
+  }
   const seq=GM_SONGS[GM.song].seq, beat=gmBeatMs();
   GM.phase='demo'; GM.idx=0; GM.locked=false;
   document.getElementById('bGmDemo').textContent='重听';
@@ -2210,6 +2251,10 @@ function gmShowHint(){
 function gmStart(){
   if(GM.run){ gmStop(); return; }
   gmClearTimers();
+  if(mp3Busy()){
+    document.getElementById('mSub').textContent='曲库正在放歌，先到曲库点停止再开始跟弹（不会抢停你的音乐）';
+    return;
+  }
   gmApplyCfg(false);
   gmEnsureMidi();
   if(!Net.ready){
@@ -2275,6 +2320,13 @@ function gmJudge(idx){
 }
 /* 不开始、只试听当前曲目的示范（GM.phase='preview'） */
 function gmPreview(){
+  /* 曲库正在放歌时不发任何音符/参数：听示范静音，也不打断曲库 */
+  if(mp3Busy()){
+    GM.timers.forEach(clearTimeout); GM.timers=[];
+    GM.lastWebIdx=-1; GM.phase='idle'; GM.idx=0;
+    document.getElementById('mSub').textContent='曲库正在放歌：听示范已静音（避免串音）；先到曲库点停止再试听';
+    gmDraw(); return;
+  }
   if(GM.run){ gmApplyCfg(false); gmEnsureMidi(); gmDemo(); return; }
   gmClearTimers();
   gmApplyCfg(false);          /* 试听也自动切乐器/大调/八度，不再依赖之前是否点过曲名 */
@@ -2612,7 +2664,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1219c';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1219d';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
