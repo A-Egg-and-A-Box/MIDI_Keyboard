@@ -1346,7 +1346,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220b';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220c';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1379,7 +1379,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220b';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220c';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2082,14 +2082,17 @@ const GM_SONGS=[
         [4,1],[4,1],[3,1],[3,1],[2,1],[2,1],[1,2],
         [0,1],[0,1],[4,1],[4,1],[5,1],[5,1],[4,2],
         [3,1],[3,1],[2,1],[2,1],[1,1],[1,1],[0,2]]},
-  {n:'两只老虎', inst:0, maj:0, oct:5, bpm:112,
-   seq:[[0,1],[1,1],[2,1],[0,1],[0,1],[1,1],[2,1],[0,1],
-        [2,1],[3,1],[4,2],[2,1],[3,1],[4,2],
-        /* 一只没有眼睛：5 6 5 4 是四个八分音符，3 1 各一拍 */
-        [4,0.5],[5,0.5],[4,0.5],[3,0.5],[2,1],[0,1],
-        [4,0.5],[5,0.5],[4,0.5],[3,0.5],[2,1],[0,1],
-        /* 真奇怪：2 5 1 —（re sol do），不是 3 5 1 或 2 2 1 */
-        [1,1],[4,1],[0,2],[1,1],[4,1],[0,2]]},
+  /* 按 1=C 简谱原谱：主旋律为 C4~A4，结尾「真奇怪」是 2 低音5 1（低音 5 带下加点 = G3）。
+     15 键要能弹出 G3，所以用 C 大调、八度 4（范围 C3~C5）：
+     1=C4→7  2=D4→8  3=E4→9  4=F4→10  5=G4→11  6=A4→12  低音5=G3→4。 */
+  {n:'两只老虎', inst:0, maj:0, oct:4, bpm:112,
+   seq:[[7,1],[8,1],[9,1],[7,1],[7,1],[8,1],[9,1],[7,1],
+        [9,1],[10,1],[11,2],[9,1],[10,1],[11,2],
+        /* 一只没有耳朵：5 6 5 4 是四个八分音符，3 1 各一拍 */
+        [11,0.5],[12,0.5],[11,0.5],[10,0.5],[9,1],[7,1],
+        [11,0.5],[12,0.5],[11,0.5],[10,0.5],[9,1],[7,1],
+        /* 真奇怪：2 5̣ 1 —，5 下面有低音点，要弹低八度的 G3（第 4 格） */
+        [8,1],[4,1],[7,2],[8,1],[4,1],[7,2]]},
   {n:'生日快乐', inst:0, maj:5, oct:5, bpm:96,
    seq:[[4,0.75],[4,0.25],[5,1],[4,1],[7,1],[6,2],
         [4,0.75],[4,0.25],[5,1],[4,1],[8,1],[7,2],
@@ -2766,7 +2769,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220b';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220c';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
