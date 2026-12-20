@@ -140,8 +140,8 @@ static void OLED_StatusBar(void)
 	switch (app)
 	{
 	case LINK_APP_GAME:
-		if (lvl > 0) sprintf(str, "游戏中 关%d", (int)lvl);
-		else         sprintf(str, "游戏中");
+		/* 状态栏只显示「游戏中」，不再拼接「关N」，保持 OLED 第一行干净 */
+		sprintf(str, "游戏中");
 		break;
 	case LINK_APP_MUSIC:
 		sprintf(str, "音乐中");

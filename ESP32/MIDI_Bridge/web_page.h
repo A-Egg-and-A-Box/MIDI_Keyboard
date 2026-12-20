@@ -764,7 +764,7 @@ details li{margin:5px 0}
     </details>
     <details><summary>屏上和网页怎么对应</summary>
       <ul>
-        <li>OLED 第 1 行常驻<b>当前状态</b>：待机 / 弹奏中（带音名）/ 音乐中 / 暂停中 / 游戏中（带关卡）。网页「屏幕」卡的第一行就是它。</li>
+        <li>OLED 第 1 行常驻<b>当前状态</b>：待机 / 弹奏中（带音名）/ 音乐中 / 暂停中 / 游戏中。网页「屏幕」卡的第一行就是它。</li>
         <li>下面 4 行是当前旋钮页的参数。旋钮 1 页：乐器、八度、大调、音量；旋钮 2 页：延音、力度、混响、音效。</li>
         <li>网页和 OLED 显示的是 STM32 上报的同一份状态（UI_STATE 帧），旋钮切页、改任何一项两边一起变。</li>
       </ul>
@@ -1073,7 +1073,7 @@ function onFrame(type,pl){
 
 /* 顶部状态行文字：和板子 OLED 第 1 行一字不差（两边都从 Link_AppState 来） */
 function statusText(){
-  if(curApp===4) return curLvl>0 ? ('游戏中 关'+curLvl) : '游戏中';
+  if(curApp===4) return '游戏中';
   if(curApp===1) return curNote!==255 ? ('弹奏中 '+noteName(curNote)) : '弹奏中';
   return APP_NAMES[curApp]||'待机';
 }
@@ -1361,7 +1361,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220a';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220b';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1394,7 +1394,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220a';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220b';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2103,8 +2103,8 @@ const GM_SONGS=[
         /* 一只没有眼睛：5 6 5 4 是四个八分音符，3 1 各一拍 */
         [4,0.5],[5,0.5],[4,0.5],[3,0.5],[2,1],[0,1],
         [4,0.5],[5,0.5],[4,0.5],[3,0.5],[2,1],[0,1],
-        /* 真奇怪：3 5 1 —，不是 2 2 1 */
-        [2,1],[4,1],[0,2],[2,1],[4,1],[0,2]]},
+        /* 真奇怪：2 5 1 —（re sol do），不是 3 5 1 或 2 2 1 */
+        [1,1],[4,1],[0,2],[1,1],[4,1],[0,2]]},
   {n:'生日快乐', inst:0, maj:5, oct:5, bpm:96,
    seq:[[4,0.75],[4,0.25],[5,1],[4,1],[7,1],[6,2],
         [4,0.75],[4,0.25],[5,1],[4,1],[8,1],[7,2],
@@ -2479,8 +2479,8 @@ function gmPreview(){
 }
 
 /* =========================================================================
- * 应用场景同步：任一游戏在跑时上报 APP_STATE(0x12)「游戏中 + 关卡/曲号」，
- * STM32 的 OLED 第 1 行就显示「游戏中 关N」；停下后上报 0/0 回待机。
+ * 应用场景同步：任一游戏在跑时上报 APP_STATE(0x12)「游戏中」，
+ * STM32 的 OLED 第 1 行就显示「游戏中」；停下后上报 0/0 回待机。
  * 1.5s 心跳重发，保证 Link_AppState 的 4s 有效窗不过期。
  * ========================================================================= */
 let gsLast='';
@@ -2781,7 +2781,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220a';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220b';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
