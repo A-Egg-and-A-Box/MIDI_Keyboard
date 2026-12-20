@@ -691,14 +691,15 @@ details li{margin:5px 0}
       <div class="seg" id="gmSpeed"><button data-d="slow" class="on">慢</button><button data-d="mid">中</button><button data-d="fast">快</button></div>
       <div style="flex:1"></div>
       <button class="btn ghost" id="bGmDemo">听示范</button>
+      <button class="btn ghost" id="bGmPause" disabled>暂停</button>
       <button class="btn primary" id="bGm">开始</button>
     </div>
     <div class="pitch">
       <div id="mNow">♪</div>
-      <div id="mSub">选一首歌，点「开始」：先听一遍示范，再跟着亮起的键一个个弹</div>
+      <div id="mSub">选一首歌，点「听示范」试听，再点「开始」跟着亮起的键弹</div>
     </div>
     <div class="melody-strip" id="mStrip"></div>
-    <div class="hint">每首歌按原曲的拍子写：长音会拖长、短音会更快，示范和跟弹都按节奏走（音符格子的宽窄 = 拍数）。选曲会自动把板子切到这首歌需要的乐器、大调、八度；按对了会按原音符时值保持一下再出下一个音，弹错了红一下提示正确键。开始后 OLED 第 1 行显示「游戏中」。</div>
+    <div class="hint">每首歌按原曲的拍子写：长音会拖长、短音会更快，示范和跟弹都按节奏走（音符格子的宽窄 = 拍数）。选曲会自动把板子切到这首歌需要的乐器、大调、八度；切歌不会自动播放，点「听示范」才试听、点「开始」才跟弹。「听示范」播放中可随时点「暂停 / 继续」。开始后 OLED 第 1 行显示「游戏中」。</div>
   </div>
 
 </div>
@@ -1345,7 +1346,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1219d';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220a';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1378,7 +1379,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1219d';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220a';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -1759,12 +1760,12 @@ const GR_DIFF={
   hard:{max:10,bpmLo:80, bpmHi:150, rest:0.35}
 };
 
-/* 游戏自动提示音统一走这里：离线/未连接时明确报错；发一次 + 150ms 补发一次
-   （蓝牙偶发丢帧时第二次能补上）；末端再按 holdMs 松开发音。 */
-function clueTone(idx, holdMs, retry){
+/* 游戏自动提示音统一走这里：只在开始时发一次 NoteOn，到时发 NoteOff。
+   之前为了防蓝牙丢帧在 150ms 后补发 NoteOn，正常连接时会变成“连续响两下”，
+   听感像两个极短的音，节奏模仿/听音猜音都会误解，因此去掉补发。 */
+function clueTone(idx, holdMs){
   if(!Net.ready){ log('er','提示音没发出去：板子还没连上'); return; }
   sendKeyNote(idx,100,1);
-  if(retry) setTimeout(function(){ if(Net.ready) sendKeyNote(idx,100,1); }, 150);
   setTimeout(function(){ if(Net.ready) sendKeyNote(idx,0,0); }, Math.max(200, holdMs));
 }
 
@@ -1823,14 +1824,14 @@ function grPlay(){
     const t=setTimeout(function(){
       grHighlight(i);
       if(b===1){
-        clueTone(GR.rhKey, Math.max(220, GR.beatDur*0.62), GR.beatDur>420);
+        clueTone(GR.rhKey, Math.max(220, GR.beatDur*0.62));
         log('tx','节奏提示音 '+noteName(noteOf(GR.rhKey)));
       }
     }, i*GR.beatDur);
     GR.timers.push(t);
   });
   GR.timers.push(setTimeout(function(){ if(GR.run){ GR.cur=0; grUserBeat(); } },
-    GR.beats.length*GR.beatDur+500));
+    GR.beats.length*GR.beatDur+850));   /* 听完留 0.85s 空白，和“开始敲”明显分开 */
 }
 function grUserBeat(){
   if(!GR.run) return;
@@ -1943,11 +1944,11 @@ function gpStop(){
 }
 function gpPlayChord(){
   if(!GP.targets.length) return;
-  /* 和弦逐个错开 35ms 下发，避免多帧同时挤进 UART 环；
-     每个音在 +180ms 再补发一次 NoteOn，丢帧也能被第二次补上，防止个别音哑掉 */
+  /* 和弦逐个错开 45ms 下发，避免多帧同时挤进 UART 环；每个音只发一次 NoteOn。
+     之前 150ms 后补发 NoteOn 会重触发音头，听起来像连响两下，已去掉。 */
   GP.targets.forEach(function(i,k){
     const off=k*45;
-    setTimeout(function(){ clueTone(i, 560, true); }, off);
+    setTimeout(function(){ clueTone(i, 560); }, off);
   });
   log('tx','听音提示：'+GP.targets.map(function(i){ return noteName(noteOf(i)); }).join(' + '));
 }
@@ -1967,7 +1968,9 @@ function gpNext(){
   }
   GP.targets=targets; GP.done=[]; GP.locked=false; GP.phase='play';
   GP.limit=cfg.time;
-  GP.tStart=performance.now(); GP.tEnd=GP.tStart+GP.limit;
+  /* 倒计时从提示音放完后再开始，别让玩家边听边掉时间 */
+  const chordMs=(targets.length-1)*45+650;
+  GP.tStart=performance.now()+chordMs; GP.tEnd=GP.tStart+GP.limit;
   document.getElementById('pTarget').textContent='?';
   document.getElementById('pSub').textContent='第 '+GP.level+' 关 · 听 '+targets.length+' 个音，按出来';
   document.getElementById('pHintL').textContent=targets.length+' 个音';
@@ -1980,7 +1983,7 @@ function gpLoop(ts){
   if(!GP.run){ GP.raf=0; return; }
   if(!GP.targets.length || GP.phase==='review'){ GP.raf=requestAnimationFrame(gpLoop); return; }
   const left=GP.tEnd-ts;
-  document.getElementById('pTime').style.width=Math.max(0,left/GP.limit*100)+'%';
+  document.getElementById('pTime').style.width=Math.min(100,Math.max(0,left/GP.limit*100))+'%';
   if(left<=0 && !GP.locked) gpJudge(-1);
   GP.raf=requestAnimationFrame(gpLoop);
 }
@@ -2082,8 +2085,11 @@ const GM_SONGS=[
   {n:'两只老虎', inst:0, maj:0, oct:5, bpm:112,
    seq:[[0,1],[1,1],[2,1],[0,1],[0,1],[1,1],[2,1],[0,1],
         [2,1],[3,1],[4,2],[2,1],[3,1],[4,2],
-        [4,1],[5,1],[4,1],[3,1],[2,1],[0,1],[4,1],[5,1],[4,1],[3,1],[2,1],[0,1],
-        [1,1],[1,1],[0,2],[1,1],[1,1],[0,2]]},
+        /* 一只没有眼睛：5 6 5 4 是四个八分音符，3 1 各一拍 */
+        [4,0.5],[5,0.5],[4,0.5],[3,0.5],[2,1],[0,1],
+        [4,0.5],[5,0.5],[4,0.5],[3,0.5],[2,1],[0,1],
+        /* 真奇怪：3 5 1 —，不是 2 2 1 */
+        [2,1],[4,1],[0,2],[2,1],[4,1],[0,2]]},
   {n:'生日快乐', inst:0, maj:5, oct:5, bpm:96,
    seq:[[4,0.75],[4,0.25],[5,1],[4,1],[7,1],[6,2],
         [4,0.75],[4,0.25],[5,1],[4,1],[8,1],[7,2],
@@ -2093,11 +2099,25 @@ const GM_SONGS=[
    seq:[[2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[2,1.5],[1,0.5],[1,2],
         [2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[1,1.5],[0,0.5],[0,2]]},
   /* 慢/中/快三档再乘 1.35/1.0/0.75；默认「慢」实际速度 = bpm/1.35。
-     茉莉花原来写 88，实际只有 65 BPM，听着拖；改成 120 → 默认约 89 BPM，接近原曲感觉。 */
-  {n:'茉莉花', inst:'古筝', maj:0, oct:5, bpm:120,
-   seq:[[2,1],[2,1],[4,1],[5,1],[7,1],[7,1],[5,1],[4,2],
-        [4,1],[5,1],[4,1],[2,1],[1,1],[2,1],[1,1],[0,2],
-        [0,1],[1,1],[2,1],[4,1],[5,1],[4,1],[2,1],[1,1],[2,1],[0,1],[1,1],[2,1],[1,1],[0,3]]}
+     按《茉莉花》江苏民歌 4/4 简谱逐拍重写（含低音 5/6 与附点节奏）：
+     用 G 大调、八度 4 演奏（最低音 G3 = 第 0 格，最高 C5 = 第 10 格），
+     这样原谱里低于主音的 5、6 也能在 15 个键里完整发声，不再被抬高八度或漏掉。
+     音级映射（G 大调 15 键）：低5=0 低6=1 1=3 2=4 3=5 5=7 6=8 1'=10。 */
+  {n:'茉莉花', inst:'古筝', maj:7, oct:4, bpm:120,
+   seq:[[5,1],[5,0.5],[7,0.5],[8,0.5],[10,0.5],[10,0.5],[8,0.5],
+        [7,1],[7,0.5],[8,0.5],[7,2],
+        [5,1],[5,0.5],[7,0.5],[8,0.5],[10,0.5],[10,0.5],[8,0.5],
+        [7,1],[7,0.5],[8,0.5],[7,2],
+        [7,1],[7,1],[7,1],[5,0.5],[7,0.5],
+        [8,1],[8,1],[7,2],
+        [5,1],[4,0.5],[5,0.5],[7,1],[5,0.5],[4,0.5],
+        [3,1],[3,0.5],[4,0.5],[3,2],
+        [5,0.5],[4,0.5],[3,0.5],[5,0.5],[4,1.5],[5,0.5],
+        [7,1],[8,0.5],[10,0.5],[7,2],
+        [4,1],[5,0.5],[7,0.5],[4,0.5],[5,0.5],[3,0.5],[1,0.5],
+        [0,2],[1,1],[3,1],
+        [4,1.5],[5,0.5],[3,0.5],[4,0.5],[3,0.5],[1,0.5],
+        [0,3]]}
 ];
 const GM={run:false, song:0, idx:0, phase:'idle', speed:'slow', timers:[], lastWebIdx:-1, locked:false};
 
@@ -2130,6 +2150,7 @@ function gmApplyCfg(silent){
 
 function gmClearTimers(){
   GM.timers.forEach(clearTimeout); GM.timers=[];
+  gmListenCancel();
   gmNoteOff(); gmHint(-1);
 }
 function gmNoteOff(){
@@ -2168,22 +2189,167 @@ function gmRenderSongs(){
     box.appendChild(b);
   });
 }
-function gmPick(i){
-  gmClearTimers();
-  GM.song=i; GM.idx=0; GM.locked=false; gmRenderSongs();
-  document.getElementById('mNow').textContent='♪';
-  gmDraw();
-  /* 选曲就自动把板子切到这首歌的 乐器/大调/八度，并立刻放一遍示范。
-     以前只切参数不出声，要再点「听示范」才会响，看着就像"放不了歌"。 */
-  if(GM.run){
-    if(mp3Busy()){
-      GM.phase='idle';
-      document.getElementById('mSub').textContent='曲库正在放歌：示范已静音，不会串音；先到曲库停止再跟弹';
-      return;
-    }
-    GM.phase='demo'; gmApplyCfg(false); gmDemo(); appSync();
+
+/* 示范/试听播放器：按时间轴单步推进，支持暂停/继续。
+   之前是一次性 setTimeout 全排完，暂停不了；切歌还会自动开播。
+   现在切歌只切参数和谱面，必须点「听示范」才响；播放中点「暂停」保留进度。 */
+const GML={active:false, mode:'', paused:false, timeline:[], total:0, t0:0, elapsed:0, cur:-1, timer:0, offTimer:0};
+function gmListenSetBtn(disabled, text){
+  const b=document.getElementById('bGmPause');
+  if(b){ b.disabled=!!disabled; b.textContent=text||'暂停'; }
+}
+function gmListenCancel(){
+  GML.active=false; GML.paused=false; GML.timeline=[]; GML.total=0; GML.elapsed=0; GML.cur=-1;
+  clearTimeout(GML.timer); GML.timer=0;
+  clearTimeout(GML.offTimer); GML.offTimer=0;
+  gmListenSetBtn(true,'暂停');
+  gmNoteOff(); gmHint(-1);
+}
+function gmBuildTimeline(){
+  const seq=GM_SONGS[GM.song].seq, beat=gmBeatMs();
+  let t=0; const tl=[];
+  seq.forEach(function(nb){
+    const dur=Math.max(60, nb[1]*beat);
+    tl.push({k:nb[0], start:t, dur:dur, sound:dur*0.88});
+    t+=dur;
+  });
+  return {tl:tl, total:t};
+}
+function gmListenStart(mode){
+  gmListenCancel();
+  if(mp3Busy()){
+    GM.phase='idle'; GM.idx=0;
+    document.getElementById('mSub').textContent='曲库正在放歌：示范已静音，不会串音；先到曲库停止再试听/跟弹';
+    gmDraw(); return false;
   }
-  else { gmPreview(); }
+  if(!Net.ready){
+    GM.phase='idle';
+    document.getElementById('mSub').textContent='还没连上板子：请刷新页面/等顶栏「连接」「STM32」变绿后再点';
+    gmDraw(); return false;
+  }
+  const bt=gmBuildTimeline();
+  GML.active=true; GML.mode=mode; GML.paused=false;
+  GML.timeline=bt.tl; GML.total=bt.total; GML.elapsed=0; GML.cur=-1;
+  GML.t0=performance.now();
+  GM.phase=mode; GM.idx=0; GM.locked=false;
+  const s=GM_SONGS[GM.song];
+  document.getElementById('bGmDemo').textContent='重听';
+  gmListenSetBtn(false,'暂停');
+  document.getElementById('mSub').textContent=(mode==='demo'
+    ? '听示范…（《'+s.n+'》，'+s.bpm+' BPM，共 '+s.seq.length+' 个音）'
+    : '听示范…（仅试听，没开始游戏，可点「暂停」）');
+  gmDraw();
+  gmListenTick();
+  return true;
+}
+function gmListenTick(){
+  if(!GML.active||GML.paused) return;
+  clearTimeout(GML.timer); GML.timer=0;
+  const now=GML.elapsed+(performance.now()-GML.t0);
+  if(now>=GML.total){ gmListenFinish(); return; }
+  let idx=-1;
+  for(let i=0;i<GML.timeline.length;i++){
+    const ev=GML.timeline[i];
+    if(now>=ev.start && now<ev.start+ev.dur){ idx=i; break; }
+  }
+  if(idx!==GML.cur){
+    gmNoteOff(); gmHint(-1);
+    clearTimeout(GML.offTimer); GML.offTimer=0;
+    GML.cur=idx;
+    const box=document.getElementById('mStrip');
+    if(box){
+      for(let c=0;c<box.children.length;c++){
+        box.children[c].classList.toggle('ok', c<idx);
+        box.children[c].classList.toggle('cur', c===idx);
+      }
+      if(idx>=0 && box.children[idx]){
+        try{ box.children[idx].scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'}); }catch(_){}
+      }
+    }
+    if(idx>=0){
+      const ev=GML.timeline[idx];
+      GM.idx=idx;
+      document.getElementById('mNow').textContent=noteName(noteOf(ev.k));
+      const remain=(ev.start+ev.sound)-now;
+      if(remain>30 && Net.ready){
+        gmNoteOff();
+        sendKeyNote(ev.k,100,1); GM.lastWebIdx=ev.k; gmHint(ev.k);
+        GML.offTimer=setTimeout(function(){
+          if(GML.active&&!GML.paused&&GML.cur===idx){ gmNoteOff(); gmHint(-1); }
+        }, remain);
+      }
+    }
+  }
+  /* 下一个节拍边界：当前音结束或下一个音开始，取最近的 */
+  let nextAt=GML.total;
+  if(idx>=0 && GML.timeline[idx]) nextAt=Math.min(nextAt, GML.timeline[idx].start+GML.timeline[idx].dur);
+  for(let i=idx+1;i<GML.timeline.length;i++){
+    if(GML.timeline[i].start>now){ nextAt=Math.min(nextAt, GML.timeline[i].start); break; }
+  }
+  GML.timer=setTimeout(gmListenTick, Math.max(20, nextAt-now));
+}
+function gmListenFinish(){
+  const mode=GML.mode;
+  GML.active=false; GML.paused=false; GML.timeline=[]; GML.elapsed=0; GML.cur=-1;
+  clearTimeout(GML.timer); GML.timer=0; clearTimeout(GML.offTimer); GML.offTimer=0;
+  gmNoteOff(); gmHint(-1);
+  gmListenSetBtn(true,'暂停');
+  if(mode==='demo' && GM.run){
+    GM.phase='play'; GM.idx=0; GM.locked=false;
+    gmDraw();
+    document.getElementById('bGmDemo').textContent='重听';
+    gmShowHint();
+  }else{
+    GM.phase='idle'; GM.idx=0; GM.locked=false;
+    gmDraw();
+    document.getElementById('mNow').textContent='♪';
+    document.getElementById('bGmDemo').textContent='听示范';
+    document.getElementById('mSub').textContent='示范结束，点「开始」正式跟弹';
+  }
+  appSync();
+}
+function gmListenPause(){
+  if(!GML.active) return;
+  const btn=document.getElementById('bGmPause');
+  if(!GML.paused){
+    const now=Math.min(GML.total, GML.elapsed+(performance.now()-GML.t0));
+    GML.elapsed=Math.max(0,now);
+    GML.paused=true; GML.cur=-1;
+    clearTimeout(GML.timer); GML.timer=0;
+    clearTimeout(GML.offTimer); GML.offTimer=0;
+    gmNoteOff(); gmHint(-1);
+    const box=document.getElementById('mStrip');
+    if(box){ for(let c=0;c<box.children.length;c++) box.children[c].classList.remove('cur'); }
+    if(btn) btn.textContent='继续';
+    document.getElementById('mSub').textContent='已暂停 · 点「继续」接着听';
+  }else{
+    GML.paused=false; GML.cur=-1;
+    GML.t0=performance.now();
+    if(btn) btn.textContent='暂停';
+    const s=GM_SONGS[GM.song];
+    document.getElementById('mSub').textContent=(GML.mode==='demo'
+      ? '听示范…（《'+s.n+'》，'+s.bpm+' BPM，共 '+s.seq.length+' 个音）'
+      : '听示范…（仅试听，没开始游戏，可点「暂停」）');
+    gmListenTick();
+  }
+}
+function gmPick(i){
+  /* 切歌只切歌单和板子参数，不再自动放示范；必须由用户点「听示范」或「开始」 */
+  gmClearTimers();
+  GM.run=false; GM.phase='idle'; GM.idx=0; GM.locked=false;
+  GM.song=i; gmRenderSongs();
+  document.getElementById('bGm').textContent='开始';
+  document.getElementById('bGmDemo').textContent='听示范';
+  document.getElementById('mNow').textContent='♪';
+  gmApplyCfg(false);
+  gmDraw();
+  if(mp3Busy()){
+    document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》：曲库正在放歌，先到曲库停止再试听/跟弹';
+  }else{
+    document.getElementById('mSub').textContent='已选《'+GM_SONGS[i].n+'》：点「听示范」试听，或点「开始」跟弹';
+  }
+  appSync();
+  log('sy','选曲：'+GM_SONGS[i].n);
 }
 /* 每次示范/开始前先把板子从 MP3 模式拉回 MIDI 模式并清掉残留音。
    注意：调用前必须先确认 !mp3Busy()，绝不能把用户正在放的曲库音乐抢停。 */
@@ -2192,36 +2358,6 @@ function gmEnsureMidi(){
   send(build(0x10,[0]));   /* AUDIO_CTL 0 = 退出 MP3 模式、重新加载 MIDI 补丁 */
   send(build(0x0E,[]));    /* PANIC = 所有通道 All Notes Off */
   return true;
-}
-/* 示范：按原曲拍子逐音弹（长音拖住、短音快过），用 KEY_NOTE 让板子喇叭替弹 */
-function gmDemo(){
-  gmClearTimers();
-  if(mp3Busy()){
-    GM.phase='idle'; GM.idx=0;
-    document.getElementById('mSub').textContent='曲库正在放歌：示范已静音，不会串音；先到曲库停止再跟弹';
-    gmDraw(); return;
-  }
-  const seq=GM_SONGS[GM.song].seq, beat=gmBeatMs();
-  GM.phase='demo'; GM.idx=0; GM.locked=false;
-  document.getElementById('bGmDemo').textContent='重听';
-  document.getElementById('mSub').textContent='听示范…（《'+GM_SONGS[GM.song].n+'》，'+GM_SONGS[GM.song].bpm+' BPM，共 '+seq.length+' 个音）';
-  let t=0;
-  seq.forEach(function(nb,i){
-    const k=nb[0], dur=Math.max(80, nb[1]*beat);
-    GM.timers.push(setTimeout(function(){
-      if(!GM.run && GM.phase!=='preview') return;
-      gmNoteOff();
-      GM.idx=i; gmDraw();
-      document.getElementById('mNow').textContent=noteName(noteOf(k));
-      sendKeyNote(k,100,1); GM.lastWebIdx=k; gmHint(k);
-      GM.timers.push(setTimeout(function(){ if(GM.lastWebIdx===k){ gmNoteOff(); gmHint(-1); } }, Math.max(70, dur*0.88)));
-    }, t));
-    t += dur;
-  });
-  GM.timers.push(setTimeout(function(){
-    if(!GM.run) return;
-    GM.phase='play'; GM.idx=0; GM.locked=false; gmDraw(); gmShowHint();
-  }, t + beat*0.6));
 }
 function gmShowHint(){
   if(!GM.run||GM.phase!=='play'||GM.locked) return;
@@ -2248,7 +2384,9 @@ function gmStart(){
   }
   GM.run=true; GM.idx=0; GM.locked=false; GM.phase='demo';
   document.getElementById('bGm').textContent='结束';
-  gmDraw(); gmDemo(); appSync();
+  gmDraw();
+  gmListenStart('demo');
+  appSync();
   log('sy','旋律跟弹开始：'+GM_SONGS[GM.song].n);
 }
 function gmStop(){
@@ -2303,48 +2441,26 @@ function gmJudge(idx){
     gmDraw(); gmShowHint();
   }, hold));
 }
-/* 不开始、只试听当前曲目的示范（GM.phase='preview'） */
+/* 听示范：不开始游戏时只试听（preview）；游戏进行中重听示范（demo）。
+   两种模式都支持暂停/继续，且不会因为切歌自动播放。 */
 function gmPreview(){
   /* 曲库正在放歌时不发任何音符/参数：听示范静音，也不打断曲库 */
   if(mp3Busy()){
-    GM.timers.forEach(clearTimeout); GM.timers=[];
-    GM.lastWebIdx=-1; GM.phase='idle'; GM.idx=0;
+    gmClearTimers();
+    GM.phase='idle'; GM.idx=0;
     document.getElementById('mSub').textContent='曲库正在放歌：听示范已静音（避免串音）；先到曲库点停止再试听';
     gmDraw(); return;
   }
-  if(GM.run){ gmApplyCfg(false); gmEnsureMidi(); gmDemo(); return; }
   gmClearTimers();
-  gmApplyCfg(false);          /* 试听也自动切乐器/大调/八度，不再依赖之前是否点过曲名 */
+  gmApplyCfg(false);          /* 试听也自动切乐器/大调/八度 */
   gmEnsureMidi();
-  const seq=GM_SONGS[GM.song].seq, beat=gmBeatMs();
-  GM.phase='preview'; GM.idx=0;
-  if(!Net.ready){
-    document.getElementById('mSub').textContent='还没连上板子：请刷新页面/等顶栏「连接」「STM32」变绿后再点';
-    gmDraw(); return;
+  if(GM.run){
+    GM.locked=false;
+    gmListenStart('demo');
+  }else{
+    GM.run=false;
+    gmListenStart('preview');
   }
-  document.getElementById('mSub').textContent='听示范…（仅试听，没开始游戏）';
-  let t=0;
-  seq.forEach(function(nb,i){
-    const k=nb[0], dur=Math.max(80, nb[1]*beat);
-    GM.timers.push(setTimeout(function(){
-      if(GM.phase!=='preview') return;
-      gmNoteOff();
-      const box=document.getElementById('mStrip');
-      if(box){ for(let c=0;c<box.children.length;c++){ box.children[c].classList.toggle('cur',c===i); box.children[c].classList.toggle('ok',c<i); } }
-      document.getElementById('mNow').textContent=noteName(noteOf(k));
-      sendKeyNote(k,100,1); GM.lastWebIdx=k; gmHint(k);
-      GM.timers.push(setTimeout(function(){
-        gmNoteOff(); gmHint(-1);
-        const box2=document.getElementById('mStrip'); if(box2&&box2.children[i]) box2.children[i].classList.remove('cur');
-      }, Math.max(70, dur*0.88)));
-    }, t));
-    t += dur;
-  });
-  GM.timers.push(setTimeout(function(){
-    GM.phase='idle'; GM.idx=0; gmDraw();
-    document.getElementById('mNow').textContent='♪';
-    document.getElementById('mSub').textContent='示范结束，点「开始」正式跟弹';
-  }, t + beat*0.4));
 }
 
 /* =========================================================================
@@ -2581,6 +2697,7 @@ bindSeg('grDiff',function(d){ GR.diff=d; });
 bindSeg('gmSpeed',function(d){ GM.speed=d; });
 document.getElementById('bGm').addEventListener('click',gmStart);
 document.getElementById('bGmDemo').addEventListener('click',gmPreview);
+document.getElementById('bGmPause').addEventListener('click',gmListenPause);
 gmRenderSongs();
 gmDraw();
 gmApplyCfg(true);
@@ -2649,7 +2766,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1219d';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220a';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
