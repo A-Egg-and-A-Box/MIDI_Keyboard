@@ -400,7 +400,9 @@ details li{margin:5px 0}
 .boot-fx{
   position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:10px;overflow:hidden;
-  background:transparent;cursor:pointer;transition:opacity .4s ease;
+  /* 与蓝牙线上版（.bootfx-lite）同一套奶黄渐变背景，WiFi 热点页开机也是整屏黄色开场 */
+  background:radial-gradient(circle at 50% 42%,#FFF4C4 0%,#FFE066 38%,#FFD23D 100%);
+  cursor:pointer;transition:opacity .4s ease;
 }
 .boot-fx.hide{opacity:0;pointer-events:none}
 .boot-cv{
@@ -417,7 +419,7 @@ details li{margin:5px 0}
   filter:drop-shadow(0 12px 20px rgba(26,22,18,.22));
 }
 .boot-thumb.hidden{display:none}
-.boot-skip{font-size:12px;color:var(--ink-mute);font-weight:600;pointer-events:none;text-shadow:0 1px 0 rgba(255,252,242,.9)}
+.boot-skip{font-size:12px;color:#6B5A3A;font-weight:600;pointer-events:none}
 
 /* 浏览器不支持 Web Bluetooth 时的引导面板：替代以前那个只有一句“请用 Chrome”的 alert */
 #bleHelp{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(26,22,18,.5)}
@@ -1399,7 +1401,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220e';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220f';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1432,7 +1434,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220e';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220f';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2831,7 +2833,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220e';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220f';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
