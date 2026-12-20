@@ -1,3 +1,8 @@
+/**
+ * @file    vs1053.h
+ * @brief   VS1053 音频编解码器 SPI 驱动接口
+ */
+
 #ifndef INC_VS1053_H_
 #define INC_VS1053_H_
 

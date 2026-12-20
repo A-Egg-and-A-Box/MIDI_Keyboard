@@ -1,3 +1,8 @@
+/**
+ * @file    vs1053_midi.c
+ * @brief   VS1053 实时 MIDI 合成、全局音效与 MP3 解码模式实现
+ */
+
 #include "vs1053_midi.h"
 #include "spi.h"
 

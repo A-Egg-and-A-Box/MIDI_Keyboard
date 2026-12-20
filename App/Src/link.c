@@ -7,13 +7,13 @@
  *   ESP32 ◄─USART3(PB10=TX)── STM32 直接阻塞发送（帧都很短，3~12 字节）
  *
  * 为什么接收用 DMA 而不用串口中断：
- *   115200 下一个字节只要 87us，若逐字节进中断，网页连发一串音符时中断太密，
- *   而且和 TIM1 的 20ms 录放中断抢时间。用 DMA 环形缓冲 + 主循环轮询，
- *   全程零中断，主循环每 4ms 左右来捞一次就够了（缓冲 128 字节，够撑 10ms 以上）。
+ *   921600bps 下一个字节仅约 11us，逐字节进中断会严重占用 CPU，
+ *   还会打断主循环的键盘扫描与 OLED 刷新。改用 DMA 环形缓冲 2048 字节 +
+ *   主循环轮询，全程零中断，也能扛住 MP3 码流的突发分块。
  *
  * 为什么发送用阻塞：
- *   一帧最长 23 字节，115200 下约 2ms。这个耗时和刷一页 OLED 差不多，
- *   放在主循环里可以接受，还省掉一套 DMA 发送状态机。
+ *   普通协议帧只有 3~23 字节，921600 下耗时不到 0.2ms；大块 MP3 数据由
+ *   ESP32 下发，STM32 上行以短帧为主，阻塞发送实现最简单、时序也可控。
  */
 #include "link.h"
 #include "vs1053_midi.h"
@@ -340,14 +340,23 @@ static void link_apply_param(uint8_t id, uint8_t value)
 	}
 }
 
+/**
+ * @brief 回复通用 ACK 帧：被应答的 TYPE + 结果（0=成功，非 0=失败）
+ */
+static void link_send_ack(uint8_t type, uint8_t result)
+{
+    uint8_t ack[2];
+    ack[0] = type;
+    ack[1] = result;
+    link_send(LINK_T_ACK, ack, 2);
+}
+
 /* ===========================================================================
  * 收到一整帧、校验通过之后，按类型分发
  * ========================================================================= */
 static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 {
-	uint8_t ack[2];
-
-	/* 只要有人要弹琴（网页按键 / 曲库演奏），而芯片还停在 MP3 解码模式，
+    /* 只要有人要弹琴（网页按键 / 曲库演奏），而芯片还停在 MP3 解码模式，
 	   先立刻切回 MIDI。否则 MIDI 字节会被当作 MP3 码流吃掉，表现为"完全不出声"。 */
 	if (audio_mode &&
 	    (type == LINK_T_KEY_NOTE || type == LINK_T_NOTE || type == LINK_T_MIDI_RAW))
@@ -423,9 +432,7 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 		if (len >= 2)
 		{
 			link_apply_param(pay[0], pay[1]);
-			ack[0] = type;
-			ack[1] = 0;
-			link_send(LINK_T_ACK, ack, 2);
+			link_send_ack(type, 0);
 		}
 		break;
 
@@ -494,9 +501,7 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 			{
 				link_audio_switch(pay[0] ? 1 : 0);
 			}
-			ack[0] = type;
-			ack[1] = 0;
-			link_send(LINK_T_ACK, ack, 2);
+			link_send_ack(type, 0);
 		}
 		break;
 
@@ -518,8 +523,8 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 			}
 			else
 			{
-				ack[0] = 0;                /* ring 满了，兜底让 ESP32 把额度清零 */
-				link_send(LINK_T_AUDIO_ACK, ack, 1);
+				uint8_t nak = 0;           /* ring 满了，兜底让 ESP32 把额度清零 */
+				link_send(LINK_T_AUDIO_ACK, &nak, 1);
 			}
 			last_audio_tick = HAL_GetTick();
 		}
@@ -527,18 +532,14 @@ static void link_on_frame(uint8_t type, const uint8_t *pay, uint8_t len)
 
 	case LINK_T_HELLO:
 		/* 上位机握手：回 ACK，并把当前状态和参数全推一遍，网页拿到的就是真值 */
-		ack[0] = type;
-		ack[1] = 0;
-		link_send(LINK_T_ACK, ack, 2);
+		link_send_ack(type, 0);
 		Link_SendState();
 		Link_SendParamReport();
 		break;
 
 	default:
 		/* 不认识的类型：回一个"不支持"，方便上位机调试时看得出来 */
-		ack[0] = type;
-		ack[1] = 1;
-		link_send(LINK_T_ACK, ack, 2);
+		link_send_ack(type, 1);
 		break;
 	}
 }

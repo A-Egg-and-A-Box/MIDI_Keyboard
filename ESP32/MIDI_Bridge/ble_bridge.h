@@ -17,8 +17,8 @@
  *  网页端 ESP32\web\index.html 里写死的 BLE_SVC/BLE_RX/BLE_TX 就是这三个。
  *
  *  为什么用 NimBLE 不用 Arduino 自带的 BLEDevice：
- *    分区 app0 只有 0x290000（2,686,976 B），现在固件已经 2,023,263 B，
- *    只剩 648 KB；Bluedroid 协议栈要吃 600~700 KB，正好卡死在临界线。
+ *    app0 分区只有 0x290000（约 2.56MB），固件本身约 2.17MB，剩余空间有限；
+ *    Bluedroid 协议栈要吃 600~700 KB，正好卡死在临界线。
  *    NimBLE 只要 150~200 KB，能稳稳塞进去。
  *
  *  注意：本头文件依赖 MIDI_Bridge.ino 里先定义好的 Log / dlqPush()，

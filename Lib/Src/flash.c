@@ -1,3 +1,8 @@
+/**
+ * @file    flash.c
+ * @brief   STM32F103 内部 Flash 擦除与页写入实现
+ */
+
 #include "flash.h"
 
 /**

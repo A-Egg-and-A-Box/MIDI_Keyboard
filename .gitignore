@@ -3,9 +3,11 @@
 #  原则：只提交"人写的东西"，不提交"机器生成的东西"
 # ============================================================
 
-# ---------- 构建产物（STM32CubeIDE / GCC）----------
+# ---------- 构建产物（STM32CubeIDE / GCC / Arduino）----------
 Debug/
 Release/
+/build/
+ESP32/MIDI_Bridge/build/
 cmake-build-*/
 *.o
 *.d

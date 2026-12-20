@@ -1,4 +1,10 @@
 <!DOCTYPE html>
+<!--
+  奶蛙 MIDI 键盘控制台（单文件发布版）
+  为便于 ESP32 内置与 GitHub Pages 直接部署，CSS 与 JS 均内嵌在本文件中。
+  源码按「样式 → 页面结构 → 协议/链路 → 琴键与参数 → 曲库 → 游戏 → 开机动画 → 旋律跟弹」分区，
+  修改本文件后请执行 ESP32/tools/gen_web_page.ps1 重新生成 web_page.h。
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -1407,7 +1413,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220h';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220i';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1440,7 +1446,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220h';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220i';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2856,7 +2862,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220h';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220i';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */

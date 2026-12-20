@@ -6,7 +6,7 @@
  *  作用：把 STM32 的 USART3 变成浏览器能直接访问的 WebSocket 通道。
  *
  *        ┌───────────┐  USART3   ┌──────────────┐   WiFi     ┌──────────┐
- *        │  STM32    │ 115200bps │  ESP32-S3    │ WebSocket  │ 手机 /   │
+ *        │  STM32    │ 921600bps │  ESP32-S3    │ WebSocket  │ 手机 /   │
  *        │ F103C8T6  │◄─────────►│  N16R8 NANO  │◄──────────►│ 电脑     │
  *        └───────────┘ PB10/PB11 └──────────────┘   :81      └──────────┘
  *
@@ -47,8 +47,17 @@
  *
  *  分区表：Custom（工程自带 partitions.csv，1.625MB APP / 13.3MB FATFS）
  *
- *  依赖库（库管理器搜 "arduinoWebSockets"，作者 Markus Sattler）：
- *    arduinoWebSockets  >= 2.4.0
+ *  依赖库（库管理器搜 "WebSockets"，作者 Markus Sattler；不要装 arduinoWebSockets）：
+ *    WebSockets 2.7.2
+ *
+ *  ---------------------------------------------------------------------------
+ *  模块划分：
+ *    MIDI_Bridge.ino   主流程：串口上行/下行、HTTP/WS 路由、启动与主循环
+ *    midi_player.h     曲库存储、MIDI 解析与播放调度
+ *    net_ext.h         本地 MP3 推流与字节额度流控
+ *    ble_bridge.h      BLE NUS 透明管道（与 WiFi 通道并列）
+ *    boot_anim.h       开机动画帧序列与音频资源（自动生成）
+ *    web_page.h        网页资源（由 ESP32/web/index.html 自动生成）
  *
  *  ---------------------------------------------------------------------------
  *  引脚选择依据（为什么是 17 / 18）：
@@ -492,20 +501,9 @@ void setup(void)
            没有 → 手机根本没连上这台设备，别在代码里找。 */
         Log.printf("[WEB] 请求网页，内置 %u 字节\n", (unsigned)strlen(PAGE_HTML));
 
-        /* 优先发 FAT 里从 GitHub 拉下来的那份，没有再回落到内置 PAGE_HTML。
-           阈值 20000 是有意的：正常的 index.html 有 49KB。拉了一半的文件、
-           或者 GitHub 限流页（也含 <html>，以前就是这么混进去的）都过不了这道闸，
-           所以坏文件永远盖不住内置那份，网页不会打不开。 */
+        /* 始终发送固件内置的 PAGE_HTML，保证网页版本与固件一致；
+           不再读取 FAT 里的旧网页文件，避免历史缓存盖住新版本。 */
         http.sendHeader("Cache-Control", "no-store, must-revalidate");
-        if (FFat.exists(NE_WEB_PATH)) {
-            File f = FFat.open(NE_WEB_PATH, FILE_READ);
-            if (f && f.size() >= 20000) {
-                http.streamFile(f, "text/html; charset=utf-8");
-                f.close();
-                return;
-            }
-            if (f) f.close();
-        }
         http.send(200, "text/html; charset=utf-8", PAGE_HTML);
     });
 
@@ -533,17 +531,6 @@ void setup(void)
 
     /* ---- 4.1 曲库：挂 FAT、注册 /api/list|play|ctl|del|upload ---- */
     plBegin(&http, &ws);
-
-    /* FAT 挂完之后才知道网页文件到底有没有，这一行要放在 plBegin 之后。 */
-    {
-        uint32_t wsz = 0;
-        if (FFat.exists(NE_WEB_PATH)) {
-            File wf = FFat.open(NE_WEB_PATH, FILE_READ);
-            if (wf) { wsz = wf.size(); wf.close(); }
-        }
-        Log.printf("[WEB] FAT 网页 %u 字节 %s\n", wsz,
-                      (wsz >= 20000) ? "(用这一份)" : "(跳过，用内置)");
-    }
 
     /* ---- 4.2 联网 + MP3 ---- */
     neBegin(&http, &ws);

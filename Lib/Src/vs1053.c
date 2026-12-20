@@ -1,3 +1,8 @@
+/**
+ * @file    vs1053.c
+ * @brief   VS1053 SPI 寄存器读写、复位与音量控制
+ */
+
 #include "vs1053.h"
 
 #include "main.h"

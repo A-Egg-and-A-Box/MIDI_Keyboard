@@ -1,1063 +1,148 @@
-# MIDI Keyboard
+# MIDI Keyboard · 奶蛙 MIDI 音乐键盘
 
-一台自己做的小型电子琴：**15 个琴键 + 128 种 GM1 音色 + 12 个调 + 网页曲库**。
-主控 STM32F103C8T6 负责实时发声，另一颗 ESP32-S3 负责联网、存曲库、放 MIDI，让你用**手机浏览器**就能弹、也能放曲子。
+一台自制的小型电子琴：**15 个琴键 + 128 种 GM1 音色 + 12 个大调 + 7 个八度 + 网页曲库**。
 
-> 硬件是自己画的 PCB（立创 EDA）。软件分两半：
-> `Core/` `App/` `Lib/` 是 STM32 固件，`ESP32/MIDI_Bridge/` 是联网桥接固件。
+- **STM32F103C8T6**：负责键盘扫描、旋钮调参、OLED 显示与 VS1053 实时 MIDI 发声。
+- **ESP32-S3-N16R8**：负责 WiFi 热点 / BLE 桥接、网页控制台、MIDI 曲库播放与 MP3 推流。
+- 两颗芯片通过 USART3 连接（PB10→GPIO17、PB11→GPIO18，**921600 8N1**，共地）。
 
----
-
-## 📍 现在做到哪一步了
-
-**一句话：两边代码都写完了，网页能弹琴、能调参、能上传 MIDI 放曲子。**
-
-| 模块 | 状态 | 说明 |
-|---|---|---|
-| STM32 固件（演奏） | ✅ 完成 | 3×5 矩阵键盘、128 乐器、12 大调、7 个八度、延音/混响/合唱/调制 |
-| STM32 固件（显示） | ✅ 完成 | 0.96" OLED，分页刷新（把 26 ms 阻塞压到 3.3 ms） |
-| STM32 ↔ PC 串口协议 | ✅ **已实测** | 自发自收 621 字节 / 46 帧，CRC 46/46 通过，双向 ACK 闭环 |
-| ESP32 桥接固件 | ✅ 完成 | 编译 0 error；网页曲库、MIDI 解析、毫秒级调度 |
-| 手机网页控制台 | ✅ **已实测** | 15 键动态音名、9 个参数、曲库上传/播放、使用说明；三灯全绿 |
-| STM32 ↔ ESP32 联调 | ✅ **已实测** | 上行 STATE/PARAM_RPT/DIAG 每 500 ms 滚动；下行 NOTE 发声、PARAM_SET 回 ACK、HELLO 回 ACK |
-| 曲库播放 | 🟡 待实测 | 解析与调度已写完，等烧录后放一首试试 |
-| 整板硬件验证 | 🟡 部分 | OLED 已点亮、按键能出声；DIAG 报 OLED 离线已修（见 9.8 第 6 条） |
-
-> **录音回放已经删了**（2026-12-13）。它占掉 24 KB Flash + 6 KB RAM 换一首只能存在板子上的曲子，
-> 而 ESP32 那边有 9 MB 空闲 FAT 分区，能放几百首标准 `.mid`。现在曲子由 ESP32 解析、按毫秒
-> 把音符帧发给 STM32，STM32 只管发声。详见第 9.12 节。
+当前版本：**v1220i**。
 
 ---
 
-## 🎯 五步接通两颗芯片（已跑通，留作复现）
-
-**当前状态**：2026-12-12 实机跑通。下面这套走完，网页能看到琴的状态，也能反过来控制琴。
-
-### 第 1 步 · 接线（3 根，必须交叉）
-
-| STM32（Blue Pill） | ESP32-S3 NANO | 说明 |
-|---|---|---|
-| **PB10**（USART3_TX） | **GPIO17**（右侧排针第 7 脚） | 交叉 |
-| **PB11**（USART3_RX） | **GPIO18**（右侧排针第 8 脚） | 交叉 |
-| **GND** | **GND** | **必须共地**，不共地一定收不到数据 |
-
-> ⚠️ **ESP32 用它自己的 Type-C 供电**（充电头 / 充电宝），**不要从 Blue Pill 的 5V 取电**。
-> Blue Pill 板载 AMS1117 扛不住 WiFi 发射时 350~500 mA 的峰值，会掉压重启。
-
-### 第 2 步 · 烧 ESP32
-
-工程在 `ESP32/MIDI_Bridge/`，依赖库与板子配置见本文第 10 章。
-
-### 第 3 步 · 整板上电，直接就能联调
-
-`main()` 里 `Mode_Play_Init()` 之后直接进弹奏循环，上电那一刻 `STATE` 就报 `模式=0x21`，
-没有菜单要选。
-
-老固件里那个"停在选模式菜单"的阶段已经不存在了——`MODE_PLAY_ONLY` 是唯一的模式，
-`STATE` 的 1 字节载荷恒为 `0x21`。
-
-### 第 4 步 · 手机连热点 → 打开网页 → 点「握手 HELLO」
-
-- WiFi：`MIDI-Keyboard`
-- 密码：`midi123456`
-- 网址：`http://192.168.4.1`
-
-### 第 5 步 · 判定标准
-
-网页右上角三个灯依次变绿：`WiFi` → `连接` → **`STM32`**，且日志里每 500 ms 刷出：
-
-```
-STATE      模式=0 录制=空闲
-PARAM_RPT  音量=125 八度=2 乐器=16
-DIAG       OLED 离线
-```
-
-（八度/乐器数值取决于现场有没有拖过滑块，跟这个不一样不影响判定。）
-
-看到 `STATE` 和 `PARAM_RPT` 稳定滚动，就说明**上行链路**通了。
-再按下面三项验**下行**：
-
-| 操作 | 预期 |
-|---|---|
-| 点一个琴键（C4） | 立刻出声；日志出现 `tx NOTE 60 vel=100 按下` |
-| 点「握手 HELLO」 | 日志出现 `ACK 0x0B`，紧跟一帧 STATE + PARAM_RPT |
-| 拖音量滑块 | 先 `tx PARAM_SET #8`，再 `ACK 0x03`，数值回显 |
-
----
-
-## 🧰 环境要求
-
-| 用途 | 工具 | 版本（实测） | 备注 |
-|---|---|---|---|
-| STM32 编译烧录 | **STM32CubeIDE** | 1.19.0 | 配 ST-Link 下载 |
-| 改外设配置 | **STM32CubeMX** | ≥ 6.15 | `.ioc` 是 6.15 格式，低版本打不开；改完**不要点 GENERATE CODE** |
-| ESP32 编译烧录 | **Arduino IDE** | 2.3.4 | 需装 esp32 core **3.3.0** |
-| ESP32 依赖库 | **WebSockets**（Markus Sattler） | 2.7.2 | 库管理器搜 `WebSockets`，**不是** `arduinoWebSockets`（那是另一个库） |
-| 串口调试 | 任意串口助手（推荐野火多功能调试助手） | — | **必须切 HEX 模式** |
-
-> 国内网络装 ESP32 开发板包会被 `github.com` 卡死，绕法见第 10.7 节（走乐鑫镜像 `dl.espressif.cn`）。
-
----
-
-## 📁 仓库结构
-
-```
-MIDI_Keyboard/
-├── Core/                    # CubeMX 生成的启动、外设初始化、中断
-│   ├── Src/main.c           # 主循环；USER CODE 区里挂了 APP_Init / Link_Poll
-│   ├── Src/usart.c          # USART3 + DMA1_Channel3（含手工补的 MspInit 段）
-│   ├── Src/i2c.c            # I2C1 400kHz（PB8/PB9，已开重映射）
-│   └── Src/tim.c            # TIM2/TIM4 编码器（TIM1 的录放节拍已删）
-├── App/                     # 业务层
-│   ├── Src/MIDI.c           # 发声核心、参数结构体
-│   ├── Src/MODE.c           # 弹奏循环与参数页绘制
-│   ├── Src/link.c           # ★ 串口协议：收帧 / CRC / 分发 / 上报
-│   └── Inc/link.h           # ★ 协议常量（帧格式、类型码、参数编号）
-├── Lib/                     # 外设驱动
-│   ├── Src/oled.c           # SSD1306 驱动（离线自愈、分页刷新）
-│   ├── Src/vs1053_midi.c    # VS1053 SPI 驱动 + MIDI 发送
-│   ├── Src/keyboard.c       # 3×5 矩阵扫描
-│   └── Src/encoder.c        # 旋转编码器
-├── ESP32/MIDI_Bridge/
-│   ├── MIDI_Bridge.ino      # ★ 联网桥接固件（WebSocket + 内置网页）
-│   └── sketch.yaml          # 板子配置（Arduino IDE 打开自动套用）
-├── docs/
-│   ├── 系统架构图.png
-│   ├── BluePill引脚位置.png
-│   ├── uart_test.ps1        # 不依赖串口助手的自测脚本
-│   └── archive/             # 早期废弃方案，仅供考古
-├── MIDI_Keyboard.ioc        # CubeMX 工程（改外设只能从这里改）
-├── STM32F103C8TX_FLASH.ld   # 链接脚本，FLASH 上限 36K（见下方警告）
-└── README.md
-```
-
-**三个必读文件**（要改代码先看这三个）：
-
-1. `App/Inc/link.h` —— 协议契约，所有通信的基础
-2. `ESP32/MIDI_Bridge/MIDI_Bridge.ino` —— 网页 + WebSocket 全在这一个文件里
-3. `Lib/Src/oled.c` —— 屏幕的坑都在这里（上电延时、离线自愈）
-
----
-
-## ⚠️ 六个必须知道的坑
-
-| # | 坑 | 后果 / 应对 |
-|---|---|---|
-| 1 | **Flash 只有 36 KB** | `.ld` 里 `LENGTH = 36K`。`0x08009000` 往后是 4 个录音槽，代码越界会**把录音区写花**。每次编译后检查 `text` 是否超 36864 字节 |
-| 2 | **不要点 CubeMX 的 GENERATE CODE** | 会删掉 `.cproject` 里的 `App/Inc`、`Lib/Inc` 头文件路径，还会重写 `usart.c` 里手工补的 DMA 段 |
-| 3 | **USART1 不可用** | PA9=RST、PA10=DREQ 已被 VS1053 占用，所以联网只能走 **USART3（PB10/PB11）** |
-| 4 | **OLED 黑屏先查线序** | 本项目实测过：4P 排线插反 → 完全不亮，换正即好。**别急着改代码** |
-| 5 | **串口助手必须切 HEX 模式** | `A5 5A` 在文本/GBK 下是乱码，会误判成「没收到数据」 |
-| 6 | **ESP32 板子必须选对型号** | `ESP32S3 Dev Module`，且 Flash 16MB / PSRAM **OPI** / USB CDC Enabled。选错会启动崩溃或串口空白 |
-
----
-
-## 目录
-
-1. [功能特性](#1-功能特性)
-2. [硬件与接线](#2-硬件与接线)
-3. [软件架构](#3-软件架构)
-4. [工作模式与状态机](#4-工作模式与状态机)
-5. [操作说明](#5-操作说明)
-6. [录制与回放文件格式（已删除）](#6-录制与回放文件格式已删除)
-7. [编译与烧录](#7-编译与烧录)
-8. [已知限制与设计取舍](#8-已知限制与设计取舍)
-9. [联网改造（ESP32 网页遥控）](#9-联网改造esp32-网页遥控)
-10. [ESP32 桥接固件](#10-esp32-桥接固件midi_bridge)
-
----
-
-## 1. 功能特性
-
-- **演奏**：15 个琴键按当前自然大调音阶排列，按下发 NoteOn、松开发 NoteOff（通道 0）。
-- **128 种 GM1 乐器**：通过 Program Change 实时切换（编码器操作，无需中断演奏）。
-- **12 种自然大调**：C / D♭ / D / E♭ / E / F / G♭ / G / A♭ / A / B♭ / B。
-- **八度切换**：开放第 1～7 八度（限制原因见[第 8 节](#8-已知限制与设计取舍)）。当前为第 5 八度、C 大调时，第一个键 K1 正好是中央 C（MIDI 音符号 60，即 C4）。
-- **音效实时调节**：延音踏板（CC64）、表情/音量（CC11）、混响（CC91）、合唱（CC93）、调制轮（CC1）。
-- **曲库播放**：ESP32 的 9 MB FAT 分区里存标准 `.mid`，手机网页上传、点一下就放。
-  支持多轨、多乐器（还原 Program Change）和变速（Tempo 表）；播放时照样能弹。
-- **显示**：0.96 寸 128×64 OLED，分两页显示两个编码器各自管辖的参数，当前档位有闪烁光标指示。
-
----
-
-## 2. 硬件与接线
-
-### 2.1 物料清单
+## 功能概览
 
 | 模块 | 说明 |
 |---|---|
-| 主控 | STM32F103C8T6（LQFP48，72 MHz，64 KB Flash / 20 KB SRAM）|
-| 音频解码 | VS1053 模块（SPI 接口，内置 MIDI 合成器） |
-| 显示屏 | 0.96 寸 SSD1306 128×64 OLED，I2C 接口，从机地址 **0x78** |
-| 琴键 | 3×5 矩阵键盘，共 15 个轻触开关；**建议每个按键串联一只二极管**（本工程硬件已加，用于防止多键同按鬼影） |
-| 编码器 | 2 个带按键的旋转编码器（A/B 两相 + 按键） |
-| 调试 | ST-Link（SWD） |
-
-### 2.2 完整引脚对照表
-
-引脚分配与 `MIDI_Keyboard.ioc` 完全一致，可直接照此接线。
-
-**矩阵键盘（行输出、列下拉，逐行扫描）**
-
-| STM32 引脚 | 网络标号 | 方向/配置 | 用途 |
-|---|---|---|---|
-| PA2 | row1 | 推挽输出 | 第 1 行（K1～K5，最低的 5 个音） |
-| PA1 | row2 | 推挽输出 | 第 2 行（K6～K10） |
-| PA0 | row3 | 推挽输出 | 第 3 行（K11～K15） |
-| PA7 | col1 | 下拉输入 | 第 1 列 |
-| PA6 | col2 | 下拉输入 | 第 2 列 |
-| PA5 | col3 | 下拉输入 | 第 3 列 |
-| PA4 | col4 | 下拉输入 | 第 4 列 |
-| PA3 | col5 | 下拉输入 | 第 5 列 |
-
-**VS1053（SPI2，模式 0：CPOL=0/CPHA=0，MSB 先行，1.125 Mbit/s）**
-
-| STM32 引脚 | 网络标号 | 方向/配置 | VS1053 引脚 |
-|---|---|---|---|
-| PB13 | SPI2_SCK | 复用推挽 | SCK |
-| PB14 | SPI2_MISO | 输入 | MISO（SO） |
-| PB15 | SPI2_MOSI | 复用推挽 | MOSI（SI） |
-| PA8 | XCS | 输出，上拉，空闲高 | SCI 命令片选 xCS |
-| PB12 | XDCS | 输出，上拉，空闲高 | SDI 数据片选 DCS/xDCS |
-| PA10 | DREQ | 输入，上拉 | 数据请求 DREQ |
-| PA9 | RST | 输出，上拉，空闲高 | 硬件复位 RESET（拉低复位） |
-
-**OLED（I2C1，已开启重映射，400 kHz Fast Mode）**
-
-| STM32 引脚 | 用途 |
-|---|---|
-| PB8 | I2C1_SCL |
-| PB9 | I2C1_SDA |
-
-**编码器 1（TIM2 编码器接口模式，部分重映射）**
-
-| STM32 引脚 | 用途 |
-|---|---|
-| PA15 | TIM2_CH1，编码器 A 相 |
-| PB3 | TIM2_CH2，编码器 B 相 |
-| PB4 | KnobBtn1，按键，上拉输入，**低电平有效** |
-
-**编码器 2（TIM4 编码器接口模式）**
-
-| STM32 引脚 | 用途 |
-|---|---|
-| PB6 | TIM4_CH1，编码器 A 相 |
-| PB7 | TIM4_CH2，编码器 B 相 |
-| PB5 | KnobBtn2，按键，上拉输入，**低电平有效** |
-
-**时钟与调试**
-
-| STM32 引脚 | 用途 |
-|---|---|
-| PD0 / PD1（OSC_IN/OSC_OUT） | 8 MHz HSE 外部晶振 |
-| PA13 / PA14 | SWDIO / SWCLK（ST-Link 烧录调试） |
-
-### 2.3 时钟树与关键外设参数
-
-- HSE 8 MHz × PLL9 = **SYSCLK 72 MHz**；AHB=72 MHz，APB1=36 MHz（APB1 上定时器倍频后仍为 72 MHz），APB2=72 MHz，Flash 2 等待周期。
-- **TIM1**：预分频 40000-1、自动重装 36-1 → 中断频率 72 MHz / 40000 / 36 = **50 Hz，即 1 个 tick = 20 ms**，是录制/回放的时间基准；更新中断抢占优先级 1。
-- **TIM2 / TIM4**：编码器接口模式，计数周期 65535，输入滤波 15，用于硬件计数旋转方向与步数。
-- **SPI2**：APB1=36 MHz，32 分频 → 1.125 Mbit/s。
-- **I2C1**：400 kHz。
+| 演奏 | 3×5 矩阵键盘，硬件防鬼影；支持延音、力度、混响、EarSpeaker |
+| OLED | 0.96" SSD1306，分页刷新降低阻塞；显示状态栏、参数页与当前音名 |
+| 网页控制台 | 手机浏览器弹琴、调参、OLED 镜像、曲库上传 / 播放 / 暂停 / 进度控制 |
+| 曲库与 MP3 | ESP32 解析标准 `.mid` 按毫秒调度；本地 MP3 推流（带字节额度流控） |
+| 聆听游戏 | 听音猜音、节奏模仿，多难度关卡与计分 |
+| 旋律跟弹 | 内置《两只老虎》《生日快乐》等曲目；先听示范，可随时「跳过示范」直接跟弹 |
+| 开机动画 | 奶蛙捧腹大笑 + 笑声；WiFi 热点页与线上页统一奶黄背景、进度条与音画同步 |
+| 连接方式 | WiFi 热点 `MIDI-Keyboard` / `midi123456`，`http://192.168.4.1`；也可用 Web Bluetooth |
+| 线上页 | <https://a-egg-and-a-box.github.io/MIDI_Keyboard/>（v1220i） |
 
 ---
 
-## 3. 软件架构
+## 仓库结构
 
-### 3.1 分层与目录
-
-```
+```text
 MIDI_Keyboard/
-├── Core/                # CubeMX 生成：时钟树、GPIO/I2C/SPI/TIM 初始化、中断、启动文件
-├── Drivers/             # STM32F1 HAL 库与 CMSIS（CubeMX 生成）
-├── Lib/                 # 驱动层：与具体应用无关，可整体复用
-│   ├── delay.c/.h       #   基于 DWT->CYCCNT 的微秒级延时（替代 HAL_Delay）
-│   ├── keyboard.c/.h    #   3×5 矩阵键盘扫描
-│   ├── my_knob.c/.h     #   编码器实例（硬件句柄 + 正转/反转/按下回调 + 消抖）
-│   ├── oled.c/.h        #   SSD1306 显存驱动（先写显存、整帧上屏）
-│   ├── font.c/.h        #   中英文/ASCII 字库
-│   ├── vs1053.c/.h      #   VS1053 寄存器读写、复位与初始化
-│   ├── vs1053_midi.c/.h #   GM MIDI 消息封装（NoteOn/Off、Program Change、CC）
-│   └── flash.c/.h       #   STM32 片内 Flash 页擦除/编程
-├── App/                 # 应用层
-│   ├── MODE.c/.h        #   唯一的弹奏循环 + 参数页绘制（原来还有菜单和录制，已删）
-│   ├── MIDI.c/.h        #   弹奏业务：编码器回调改参数、键盘扫描与发声
-│   └── link.c/.h        #   与 ESP32 的串口协议：拼帧、CRC8、命令分发、状态上报
-├── Core/Startup/        # 启动汇编与链接脚本 STM32F103C8TX_FLASH.ld
-└── MIDI_Keyboard.ioc    # CubeMX 工程（引脚/外设的权威配置来源）
+├── Core/                       # CubeMX 生成的启动、时钟与外设初始化
+│   ├── Src/main.c              # 主循环：APP_Init / Mode_Play_Loop / Link_Poll
+│   └── Src/usart.c, dma.c ...  # USART3 + DMA、I2C、SPI、TIM 编码器
+├── App/                        # STM32 业务层
+│   ├── Inc/MIDI.h              # 参数结构、旋钮档位与弹奏接口
+│   ├── Src/MIDI.c              # 参数管理、旋钮调节、键盘扫描、发声
+│   ├── Inc/MODE.h              # 唯一弹奏模式与参数页接口
+│   ├── Src/MODE.c              # 弹奏循环与 OLED 参数页绘制
+│   ├── Inc/link.h              # ★ 串口协议契约（帧格式、类型码、参数编号）
+│   └── Src/link.c              # 收帧、CRC8、命令分发、状态上报、MP3 流控
+├── Lib/                        # STM32 外设驱动（自写部分）
+│   ├── Src/oled.c              # SSD1306 显存与分页刷新
+│   ├── Src/vs1053.c            # SPI 寄存器读写、复位、音量
+│   ├── Src/vs1053_midi.c       # 实时 MIDI 补丁、全局音效、MP3 码流环
+│   ├── Src/keyboard.c          # 3×5 矩阵扫描
+│   ├── Src/my_knob.c           # 旋转编码器与按键消抖
+│   ├── Src/delay.c             # DWT 周期延时
+│   └── Src/flash.c             # Flash 页写入工具（保留）
+├── ESP32/
+│   ├── MIDI_Bridge/
+│   │   ├── MIDI_Bridge.ino     # 主流程：UART 收发、HTTP/WS 路由、启动与主循环
+│   │   ├── midi_player.h       # 曲库存储、MIDI 解析与播放调度
+│   │   ├── net_ext.h           # 本地 MP3 推流与字节额度流控
+│   │   ├── ble_bridge.h        # BLE NUS 透明管道（NimBLE）
+│   │   ├── boot_anim.h         # 开机动画资源（自动生成，不手改）
+│   │   ├── web_page.h          # 内置网页资源（自动生成，不手改）
+│   │   ├── partitions.csv      # 自定义分区表
+│   │   └── sketch.yaml         # Arduino IDE 板子与参数配置
+│   ├── web/
+│   │   ├── index.html          # 网页唯一真源（HTML/CSS/JS 内嵌单文件）
+│   │   └── boot/               # 开机动画雪碧图与音频资源
+│   └── tools/                  # web_page.h / boot_anim.h 生成脚本
+├── docs/                       # 系统架构图、引脚图、产品说明书
+├── MIDI_Keyboard.ioc           # CubeMX 工程（6.15 格式）
+├── STM32F103C8TX_FLASH.ld      # 链接脚本
+└── README.md
 ```
 
-**依赖方向是单向的**：`App → Lib → Core`。`MODE.c` 编排"何时清显存、何时画、何时上屏"，
-`link.c` 只碰协议和 VS1053，不关心界面。
-
-### 3.2 上电启动流程（`Core/Src/main.c`）
-
-```
-HAL_Init() → SystemClock_Config()(72MHz)
-→ MX_GPIO_Init / MX_I2C1_Init / MX_TIM2_Init / MX_SPI2_Init / MX_TIM4_Init / MX_TIM1_Init
-→ DWT_Init()       // 使能 CYCCNT，供微秒延时使用
-→ APP_Init()       // OLED、VS1053、编码器初始化并绑定回调
-→ Link_Init()      // 启动 USART3 的 DMA 接收（必须在 MX_USART3_UART_Init 之后）
-→ Mode_Play_Init() // 直接进弹奏，不再选模式
-→ while(1) { Link_Poll(); Mode_Play_Loop(); }
-```
-
-### 3.3 推荐源码阅读顺序
-
-新人建议按 `main.c → MODE.c（一帧怎么编排、参数页怎么画）→ MIDI.c（弹奏业务）→
-link.c（协议怎么组帧/拆帧）→ Lib/（硬件怎么驱动）` 的顺序阅读。
-曲库那半边在 `ESP32/MIDI_Bridge/midi_player.h`。
+> 说明：网页与开机动画保持**单文件 / 资源目录**发布形态，是为了让 ESP32 固件内置、GitHub Pages 部署和离线打开共用同一份资源；`index.html` 内部已按功能分区并附带注释。
 
 ---
 
-## 4. 工作模式与状态机
+## 编译与烧录
 
-### 4.1 只剩一种工作模式（`App/Inc/MODE.h`）
+### 1. STM32（STM32CubeIDE）
 
-| 枚举 | 值 | 含义 |
-|---|---|---|
-| `MODE_PLAY_ONLY` | 0x21 | 仅弹奏（**现在只剩这一个**） |
+环境：STM32CubeIDE 1.19.0（GNU Tools for STM32 13.3）。
 
-~~`MODE_RECORD_ONLY` / `MODE_RECORD_REPLAY` / `MODE_PLAY_REPLAY`~~ 三个录制相关模式，
-连同 `Mode11_Init` / `Mode12_Init` / `Mode22_Init`、`MENU.c`、`RECORD.c` 一起删掉了。
+1. 用 CubeIDE 打开工程并 Build，会自动生成/更新 `Debug/`。
+2. 重新生成 hex（**仅 make 不会自动刷新 hex**）：
 
-### 4.2 调度机制
-
-`main.c` 的 `while(1)` 现在只剩两行：
-
-```c
-while (1) {
-    Link_Poll();        /* 收 ESP32 的帧、每 500ms 回推状态 */
-    Mode_Play_Loop();   /* 扫键发声 + 分页刷 OLED */
-}
+```bash
+cd Debug
+make -j8 all
+arm-none-eabi-objcopy -O ihex MIDI_Keyboard.elf MIDI_Keyboard.hex
 ```
 
-以前选模式靠一对 switch（`CurrMode` / `NextMode`）做无操作系统切换，现在没有第二个模式，
-那层状态机是纯多余——而且每次上电都得按一下 K1~K4，按错了还得拔电。直接进弹奏更省事。
+3. 烧录（ST-Link，SWD 接线 SWDIO=PA13、SWCLK=PA14、GND、3.3V）：
 
-一个循环周期约 4 ms：
-
-| 步骤 | 耗时 | 说明 |
-|---|---|---|
-| `Link_Poll()` | <100 µs | 捞 DMA 环形缓冲、拼帧、分发 |
-| `MIDI_Play()` | 1~2 ms | 扫 3×5 矩阵 + 编码器，变位的键立即发 Note |
-| `OLED_ShowPage()` | 约 3.3 ms | 只推一页（8 页轮转），不是整屏推送 |
-
-> 为什么不是整屏推送：整屏 8 页一次推完要堵 26 ms，这段时间键盘扫不到，
-> 按下去要等一下才出声。拆成每圈一页后，最坏响应从 26 ms 降到 3.3 ms。
-
----
-
-## 5. 操作说明
-
-### 5.1 琴键（3×5 矩阵）
-
-15 个键按自然大调音阶从低到高排列，键序与扫描数组 `keyboard[行][列]` 对应：
-
-```
-K1  K2  K3  K4  K5      ← row1（PA2）
-K6  K7  K8  K9  K10     ← row2（PA1）
-K11 K12 K13 K14 K15     ← row3（PA0）
+```bash
+STM32_Programmer_CLI.exe -c port=SWD -w Debug\MIDI_Keyboard.hex -v -rst
 ```
 
-音符号计算公式（`MIDI.c`）：
+成功后输出 `Download verified successfully` 与 `MCU Reset`。
 
-```
-note = 12 × Octave_Index + Major_Index + Major_scale[行×5+列]
-```
+### 2. ESP32-S3（arduino-cli / Arduino IDE）
 
-其中 `Major_scale = {0,2,4,5,7,9,11, 12,14,16,17,19,21,23, 24}` 是自然大调"全全半全全全半"的音程偏移。因此 K1～K15 覆盖两个八度再高一个音。
+环境：ESP32 core **3.3.0**，依赖库 WebSockets **2.7.2**（Markus Sattler）、NimBLE-Arduino **2.6.0**、ArduinoJson **7.4.3**。
 
-### 5.2 两个编码器
+FQBN：
 
-| | 编码器 1（TIM2 / PB4） | 编码器 2（TIM4 / PB5） |
-|---|---|---|
-| 管辖档位 | 乐器 → 八度 → 大调；在含回放/录制的模式下还有"暂停-继续""重置进度"两档 | 延音踏板 → 表情 → 混响 → 合唱 → 调制轮 |
-| 旋转 | 修改当前档位的数值（到边界回绕） | 同左 |
-| 按下 | 切换到下一档位 | 同左 |
-| 录制中特殊作用 | 按下=退出录制 | 按下=开始/暂停录制（启停 TIM1） |
-
-**防误触设计**：从一个编码器切换到另一个编码器后，第一次按下只切换屏幕焦点页、不改变档位，第二次按下才真正切档，避免拧完一个旋钮顺手按时误切参数。
-
-### 5.3 各级菜单的按键约定
-
-**没有了。** 菜单、录制向导、回放通道勾选全部随录制功能一起删掉了。
-
-现在 3×5 矩阵键盘的 15 个键**全都是琴键**，第一行不再是 K1~K5 菜单键。
-网页上的「面板按键」卡片也一并删掉——没有可点的菜单了。
-
----
-
-## 6. ~~录制与回放文件格式~~（已删除）
-
-> **这一节的内容已经作废，留个记录说明为什么删。**
-
-原来的方案：STM32 片内 Flash 从 `0x08009000` 起划 4 个 6 KB 槽位（`PAGE36` / `PAGE42` /
-`PAGE48` / `PAGE54`），每个槽开头存一份 `MIDI_Parameters`，后面是"时间差 + 音符"字节流，
-TIM1 每 20 ms 让时间差 +1。
-
-删掉的三个理由：
-
-1. **太占地方**。4 个槽 24 KB Flash，加上 RAM 里那个 `Data[6000]` 的录制缓冲，等于
-   6 KB RAM——F103C8T6 一共才 20 KB。为了塞进去，链接脚本一直把 FLASH 限在 36 KB，
-   优化等级被迫用 `-Os`，每次加功能都要先算还差几百字节。
-2. **换曲子要重录**。录下来的是"我这次弹的东西"，不是"我想听的那首歌"。
-3. **ESP32 有更好的地方放**。它 16 MB Flash 里有 9 MB 空闲 FAT 分区，能存几百首标准
-   `.mid`，还能从手机上传。
-
-删完之后：链接脚本 FLASH 放到 **64 KB**（芯片实际容量），STM32 固件从 34 020 B 降到
-**29 596 B**，RAM 从 9 976 B（bss）降到 **4 016 B**。
-
-现在曲子怎么来、怎么放，见 [9.12 节](#912-曲库把-midi-交给-esp32-放)。
-
-### 6.2 数据流编码
-
-数据流由若干「时间差 + 音符」组成，TIM1 每 20 ms 让时间差 +1：
-
-- **时间差（变长，1～2 字节）**：每字节只用低 7 位；最高位为 1 表示后面还有一个时间差字节（类似 MIDI 变长整数，本工程最多 2 字节、14 位）。例如 `0x83,0x05` = 3×128+5 = 389 tick ≈ 7.78 s。
-- **音符（定长 1 字节）**：**最高位 0 = NoteOn，最高位 1 = NoteOff**，低 7 位为 MIDI 音符号。例如 `0x40` 为奏响 E4，`0xC0` 为关闭 E4。
-- **结束标志**：数据流以连续两字节 `0xAA,0xBB` 结尾，回放解析到即结束本通道。
-
-录制只保存「初始参数 + 时间差/音符流」，不记录录制过程中对参数的修改（录制开始即锁定参数）。回放使用 MIDI 通道 1～4，与现场弹奏的通道 0 互不干扰，也刻意避开 GM 打击乐专用的通道 9（第 10 通道）。
-
----
-
-## 7. 编译与烧录
-
-### 7.1 方式一：STM32CubeIDE（推荐）
-
-1. 安装 STM32CubeIDE 与 STM32Cube FW_F1 V1.8.6 固件包；
-2. Import → Existing Projects 导入本工程根目录（含 `.project`/`.cproject`）；
-3. 引脚与外设可用 CubeMX 6.13 打开 `MIDI_Keyboard.ioc` 查看或修改；
-4. 编译优化等级请保持 **-O1**（本工程的体积、延时与时序均以 -O1 为基准验证）；
-5. ST-Link 接 SWD（PA13/PA14）后烧录。
-
-
-### 7.2 资源占用参考（-Os，2026-12-13 实测）
-
-| 段 | 大小 | 说明 |
-|---|---|---|
-| text（代码+只读数据） | 29 412 B | FLASH 上限已是 64 KB，余 36 KB |
-| data（已初始化 RAM） | 180 B | — |
-| bss（零初始化 RAM） | 3 836 B | 不含录音缓冲了（那 6 KB 已删） |
-
-栈 1024 B、堆 512 B（CubeMX 工程配置）。RAM 合计约 5.5 KB / 20 KB。
-
----
-
-## 8. 已知限制与设计取舍
-
-这些都是开发过程中**主动做出的选择**，列出以便理解代码、避免误判为缺陷：
-
-1. **八度只开放 1～7**。VS1053 对过高/过低音高的合成失真明显，而常见乐谱与钢琴 88 键（MIDI 21～108）基本落在此区间，故不开放 C-1～C9 全范围。
-2. ~~设置向导采用阻塞式顺序流程~~ **（已删除）**。菜单和向导都不存在了，上电直接进弹奏。
-3. ~~录制只保存初始参数与音符流~~ **（已删除）**。录制功能整体移除，曲库由 ESP32 负责。
-4. ~~以 `0xAA,0xBB` 双字节作为结束哨兵~~ **（已删除）**。不再有自定义的音符文件格式。
-5. **主循环一帧约 4 ms**：`Link_Poll` <100 µs + 扫键 1~2 ms + 单页刷屏 3.3 ms。
-   > 2026-12 修订：最早是整屏 8 页一次推完（26 ms），按键响应明显发黏；
-   > 改成 `OLED_ShowPage()` 分页刷新后，每圈只推 1 页，最坏按键延迟降到 3.3 ms。
-6. **矩阵键盘靠硬件二极管防鬼影**，软件不做多键仲裁；演奏扫描直接反映实时电平以保证响应速度。
-7. ~~录制时间差未加临界区保护~~ **（已删除）**。没有录制定时器了。
-8. **链接脚本 FLASH 已放开到 64 KB**（芯片实际容量）。
-   > 2026-12 修订：原来只敢用 36 KB，因为 `0x08009000` 之后被 4 个录音槽占着，
-   > 代码一超就压到录音区、回放全是噪音。录音删掉后这 28 KB 全部归还，
-   > 现在改用 `-Os` 只是习惯（29 596 B / 65 536 B，余 36 KB），不再需要抠字节。
-9. **不支持 SMPTE 时间基准的 MIDI**（`division` 最高位为 1），这种格式在流行曲 MIDI 里几乎见不到。
-
----
-
-## 参考资料
-
-- `VS1053_cn.pdf`：VS1053 中文数据手册（工程根目录）
-- General MIDI Level 1 音色/控制器标准
-- STM32F103x8/xB 参考手册（RM0008）
-
----
-
-## 9. 联网改造（ESP32 网页遥控）
-
-> 目标：手机连上 ESP32-S3 的热点打开网页，就能遥控这台琴——弹音、改音色/八度/调式/音效、看当前状态。
-> 后续再把这套网页换成 App，所以**协议层必须先稳定**，网页只是第一个客户端。
-
-### 9.1 为什么是"ESP32 串口 + 网页"这条路线
-
-先说结论，再说原因：
-
-| 方案 | 手机浏览器能不能用 | 结论 |
-|---|---|---|
-| 让 STM32 直连 WiFi | — | **不行**。F103C8T6 只有 20 KB RAM，跑不下 TCP/IP 协议栈 |
-| 网页用蓝牙 MIDI（BLE-MIDI） | iOS Safari 不支持 Web Bluetooth；安卓要手写 GATT | **不行**，演示会翻车 |
-| 网页用蓝牙广播（Web Serial / WebUSB） | 桌面 Chrome 可以，手机不行 | 只能当备用 |
-| **ESP32 自己当 Web 服务器，手机连它热点看网页** | 全部手机浏览器都能用，不用装 App、不用配网 | **选它** |
-
-于是分工变成：
-
-```
-手机浏览器  ──WiFi/HTTP+WebSocket──►  ESP32-S3  ──UART 115200──►  STM32F103  ──SPI──►  VS1053
-（网页界面）                        （协议翻译 + 页面托管）        （只管发声与屏幕）      （合成器）
-```
-
-STM32 这边**不碰 TCP/IP、不碰 JSON、不碰 TLS**，只做一件事：把串口收到的几个字节翻译成 `VS1053_MIDI_Raw()` 调用。这样固件改动小、Flash 占用可控、出问题也好排查。
-
-### 9.2 硬件接线（只加 4 根线）
-
-Blue Pill 是插在 2×20 排母里的，排母是通孔件，**40 个焊盘在板子背面全部露着**，所以飞线不用拆板、不用热风枪：
-
-| STM32 引脚 | 排针脚号 | 接到 ESP32-S3 | 说明 |
-|---|---|---|---|
-| PB10 | 35 | **GPIO17**（UART RX） | STM32 的 TX → ESP32 的 RX |
-| PB11 | 36 | **GPIO18**（UART TX） | STM32 的 RX ← ESP32 的 TX |
-| GND | 19 | GND | **必须共地**，不共地一定收不到数据 |
-| 3V3 或 5V | 20 / 18 | 由供电方案决定 | 见下 |
-
-供电建议（原型阶段）：
-
-- **ESP32 单独供电（充电宝/USB）**，只接 GND + 两根信号线。最稳，WiFi 发射时的峰值电流（350~500 mA）不会拖垮主控。
-- 如果一定要从板上取电，**从 18 脚 +5V 取**，不要从 20 脚 3.3V 取——AMS1117 扛不住 WiFi 的电流尖峰，会掉压复位。
-- 电池规格还没定的话，先用充电宝，定下来再改成 18650 + 5V 升压。
-
-接线方向不要弄反：**TX 接 RX、RX 接 TX**，两边 GND 连一起。
-
-### 9.3 协议帧格式
-
-自定义的轻量二进制帧，一句话概括：**帧头 + 版本 + 类型 + 序号 + 长度 + 载荷 + CRC8**。
-
-```
-+------+------+-----+------+-----+-----+------------------+------+
-| 0xA5 | 0x5A | VER | TYPE | SEQ | LEN |   PAYLOAD[LEN]   | CRC8 |
-+------+------+-----+------+-----+-----+------------------+------+
- 帧头1  帧头2  版本  类型   序号   长度    载荷 0~16 字节     校验
-```
-
-- **CRC8**：多项式 `0x07`、初值 `0x00`，从 `VER` 一直算到 `PAYLOAD` 最后一个字节。
-- **为什么不用 JSON**：F103 没有余量去解析 JSON。JSON 留在 ESP32 那一侧，串口只跑定长二进制。
-- **为什么要帧头 + 长度 + CRC**：串口是裸线，上电、插拔、ESP32 复位都会吐乱码，没有这三样就没法可靠重新对齐。
-
-#### 命令表
-
-| TYPE | 名称 | 方向 | 载荷 | 说明 |
-|---|---|---|---|---|
-| `0x01` | MIDI_RAW | 上位机 → STM32 | `CMD, D1[, D2]` | 直接透传原始 MIDI 消息，最灵活 |
-| `0x02` | NOTE | 上位机 → STM32 | `CH, NOTE, VEL, ON` | 语义化发音符，`ON=1` 按下、`0` 松开。**曲库播放走这条** |
-| `0x03` | PARAM_SET | 上位机 → STM32 | `ID, VALUE` | 改一个参数，见下表 |
-| `0x04` | PARAM_RPT | STM32 → 上位机 | 9 字节 | 全部参数快照，每 500 ms 主动推一次 |
-| `0x05` | STATE | STM32 → 上位机 | `MODE` | 只剩一个字节，恒为 `0x21`（弹奏） |
-| `0x07` | KEY_NOTE | 上位机 → STM32 | `IDX, VEL, ON` | **按"第几格"发声**，音高由 STM32 现算，见 9.10 |
-| `0x09` | UI_STATE | STM32 → 上位机 | `SCREEN, PAGE, CURSOR, FLAGS` | 哪一屏、旋钮光标在第几行、播放/暂停/OLED 状态 |
-| `0x0A` | PLAYER | ESP32 → STM32 | `STATE, PROGRESS` | 告诉板子"现在在放第几首、到百分之几"，只用于 OLED 显示 |
-| `0x0B` | HELLO | 上位机 → STM32 | 空 | 握手，STM32 回 ACK + 全量状态 |
-| `0x0C` | DIAG | STM32 → 上位机 | `OLED在线, 保留` | 屏黑时用它区分硬件还是代码 |
-| `0x0D` | CH_PROG | ESP32 → STM32 | `CH, PROG` | 给某个 MIDI 通道换音色，还原 `.mid` 里的 Program Change |
-| `0x0E` | PANIC | ESP32 → STM32 | 空 | 通道 1~15 全发 All Notes Off，停曲时清场 |
-| `0x7F` | ACK | STM32 → 上位机 | `被应答的TYPE, 结果` | 结果 0 = 成功，1 = 不支持 |
-
-> 删掉的两条：`0x06 TRANSPORT`（录放控制）和 `0x08 KEY_EVENT`（模拟按 K1~K5）。
-> 录制没了，菜单也没了，这两条没有语义了。
-> `STATE` 从 6 字节缩到 1 字节、`UI_STATE` 从 6 字节缩到 4 字节，去掉的都是录制进度。
-
-`PANIC` 只清通道 1~15、**不动通道 0**：通道 0 是你手上正按着的那 15 个键，
-停一首曲子不该把你正在弹的音一起掐掉。
-
-#### 通道分配
-
-| 通道 | 谁在用 | 音色怎么来 |
-|---|---|---|
-| `0` | 板上 15 个键 + 网页琴键 | 旋钮 1 选的那个（或网页 PARAM_SET） |
-| `9` | 曲库里 `.mid` 的通道 9（鼓） | GM 鼓组，不用设 |
-| `1~15` | 曲库播放（`.mid` 的通道 0 映射到 15，其余原样） | `CH_PROG` 按文件里的 Program Change 设 |
-
-把 `.mid` 的通道 0 挪到 15，是为了让"放曲子"绝不可能覆盖用户手上那个通道的音色。
-
-#### 参数 ID（PARAM_SET / PARAM_RPT 共用）
-
-| ID | 参数 | 范围 | 对应代码 |
-|---|---|---|---|
-| 0 | 音色 | 0~127 | `Instrument_Index` |
-| 1 | 八度 | 1~7 | `Octave_Index` |
-| 2 | 调式 | 0~11 | `Major_Index` |
-| 3 | 延音踏板 | 0=关 1=开 | `DamperPedal_state` |
-| 4 | 调制轮 | 0~127 | `Modulation` |
-| 5 | 混响 | 0~127 | `Reverb` |
-| 6 | 合唱 | 0~127 | `Chorus` |
-| 7 | 表情 | 0~127 | `Expression` |
-| 8 | 通道音量 | 0~127 | 直接下发，不进结构体 |
-
-#### 举例：网页弹一下第 1 格
-
-要发"第 0 格、力度 100、按下"，走 KEY_NOTE：
-载荷 = `00 64 01`，整帧 = `A5 5A 01 07 <seq> 03 00 64 01 <CRC8>`。
-
-**不要用 NOTE 直接把音高写死**，原因见 9.10。
-
-### 9.4 新增 / 改动的代码
-
-| 文件 | 状态 | 作用 |
-|---|---|---|
-| `App/Inc/link.h` | **新增** | 协议常量、帧格式说明、对外接口 |
-| `App/Src/link.c` | **新增** | 收帧状态机、CRC8、命令分发、状态上报 |
-| `Lib/Src/oled.c` | 改 | 把 `OLED_ShowFrame()` 拆出 `OLED_ShowPage()` |
-| `Lib/Inc/oled.h` | 改 | 声明 `OLED_ShowPage()` |
-| `App/Src/MODE.c` | 改 | 四个模式的 Loop 改成"画一帧 + 分 8 次推页" |
-| `Lib/Src/keyboard.c` | 改 | 行稳定等待 500 µs → 100 µs（省 1.2 ms/次扫描） |
-| `Lib/Src/vs1053_midi.c` | 改 | 开放 `VS1053_MIDI_Raw()`，让外部数据源能直接发声 |
-| `Core/Src/main.c` | 改 | 加 `Link_Init()` / `Link_Poll()`（在 USER CODE 段内，CubeMX 重生成不会丢） |
-
-第二轮（网页能替手按键那次）又动了这些：
-
-| 文件 | 改了什么 |
-|---|---|
-| `App/Src/MIDI.c` | 抽出 `MIDI_NoteByIndex()`，扫键改成调它；`Play_ScanKeys` 不再自己算音高 |
-| `App/Src/RECORD.c` | 录制扫键也改用 `MIDI_NoteByIndex()`，三处音高算法合成一份 |
-| `App/Src/MODE.c` | 6 处 `keyboard3_5_State()` 换成 `UI_Key()`；阻塞循环补 `Link_Poll()`；选录制通道补 K5 返回，`Mode11_Init()` 改成返回取消标志 |
-| `App/Src/MENU.c` | 每个 `Menu_*` 开头调 `UI_SetScreen()`，把"现在哪一屏"报给网页 |
-| `App/Src/link.c` | 虚拟按键队列、`UI_Key()`、`Link_SendUiState()`、KEY_NOTE / KEY_EVENT 分发；`STATE` 从 4 字节扩到 6 字节（补 `time`） |
-| `.cproject` | Debug 配置的优化等级 `-O1` → `-Os`（加了网页相关代码后 36 KB 装不下，`-Os` 省 3.1 KB） |
-| `ESP32/.../MIDI_Bridge.ino` | 网页整个重写；HTTP 加 `Cache-Control: no-store` |
-
-关键点：**所有发声都收敛在 `VS1053_MIDI_Raw()` 这一个出口**。原来的 `NoteOn/NoteOff/ControlChange/SetXxx` 全都走它，所以只要开放这一层，整台琴就能被网络驱动，`MODE` / `MENU` / `RECORD` 的逻辑一行都不用动。
-
-### 9.5 CubeMX 配置（`.ioc` 已改好）
-
-工程根的 `MIDI_Keyboard.ioc` 已经加好下面这些，**不需要手点**：
-
-| 项目 | 配置 |
-|---|---|
-| USART3 | Asynchronous，115200 8N1，**PB10 = TX、PB11 = RX** |
-| USART3_RX | DMA1_Channel3，**Circular** 模式，外设/内存都是 Byte，内存自增，优先级 Low |
-| 中断 | **不开**。接收靠主循环轮询 DMA 计数器，全程零串口中断 |
-| 原配置 | I2C1 / SPI2 / TIM1 / TIM2 / TIM4 / GPIO 全部未动 |
-
-> 备份在 `MIDI_Keyboard.ioc.bak`。万一 CubeMX 打不开改过的文件，把 `.bak` 改回 `.ioc` 就行。
-
-在 CubeMX 里点一次 **GENERATE CODE**，它会自动：
-1. 生成 `Core/Src/usart.c`、`Core/Src/dma.c`、`Core/Inc/usart.h`
-2. 把 `HAL_UART_MODULE_ENABLED` 打开，并把之前被精简掉的 `stm32f1xx_hal_uart.c/.h` 拷回来
-3. 在 `main.c` 里插入 `MX_DMA_Init(); MX_USART3_UART_Init();`（顺序已配好，DMA 在前）
-
-⚠️ 生成完**先看编译体积**，见 9.6。
-
-### 9.6 编译配置：当初必须 -Os，现在随便
-
-**2026-12-13 之后这条限制消失了**：录音区删掉、链接脚本的 FLASH 放开到 64 KB，
-现在 `-O0` 也能过（46 KB < 64 KB）。下面这张表是踩坑当年（36 KB 时代）的实测记录，留作参考：
-
-| 优化等级 | text + data | 距 36 KB 上限余量 | 当时结论 |
-|---|---|---|---|
-| `-O0` | 46 316 B | **-9 452 B** | 溢出，绝对不能用 |
-| `-O1`（Debug 默认） | 35 304 B | 1 560 B | 能过，但没余量了 |
-| **`-Os`（Release 默认）** | **32 408 B** | **4 456 B** | 当时用这个 |
-| `-Og` | 35 856 B | 1 008 B | 太紧 |
-
-**现在实测**：`-Os` 下 text 29 412 B + data 184 B = **29 596 B / 65 536 B**（余 36 KB），
-`bss` 3 836 B（录制的 6 000 B 缓冲没了）。Debug 配置仍是 `-Os`，只是不再是非它不可。
-
-### 9.7 上电验证
-
-不接 ESP32 也能先验证 STM32 这半边——用 USB-TTL 或任意串口助手，115200 8N1，把 **TX 接到 PB11**：
-
-1. 上电后应当每 500 ms 收到**三帧**：`05`（STATE）、`04`（PARAM_RPT 9 字节）、`0C`（DIAG 2 字节），说明 STM32 在正常发。
-2. 手动发一帧 HELLO：`A5 5A 01 0B 00 00 FA`，应当立刻收到 `7F`（ACK），跟着一帧状态、一帧参数。
-3. 发 NOTE（按下 `A5 5A 01 02 00 04 00 3C 64 01 98`、抬起 `...3C 00 00 17`），应当听到中央 C。
-4. 发 PARAM_SET 改音量：`A5 5A 01 03 00 02 08 64 CA`，应当收到 `ACK 0x03`，随后 `PARAM_RPT` 里音量变 100。
-
-> 上面四条都是 2026-12-12 实机抓到的真实帧，直接抄进串口助手（**必须是 HEX 模式**）。
-
-`CRC8` 算法：多项式 `0x07`、初值 `0x00`，对 `VER` 到载荷末尾逐字节算。
-
-### 9.8 这一阶段的已知限制
-
-1. **一次只支持一个上位机连接**。ESP32 那边也没有做多客户端广播。
-2. **串口没有流控**。115200 下正常弹奏够用；曲库播放时一首曲子最多同时发十几个
-   NoteOn，加上 500ms 一次的状态上报，占用不到带宽的 10%。
-3. **`DIAG` 帧的 `OLED 离线` 曾经是误报**（已修）。`OLED_Init()` 末尾用
-   `HAL_I2C_IsDeviceReady` 一步定生死，判成离线后 `OLED_Send` 进入"每秒只探一次、
-   其余命令直接丢"的分支，结果是**屏幕亮着但画面定格**。
-   现在改成"在线状态只由真正发一条数据的成败决定"：发失败才置离线，成功就置在线。
-4. **网页能改所有参数，但改不了"当前在调哪一档"**。旋钮光标（哪一行在闪）
-   只能按编码器切换，网页只能读 `UI_STATE` 得知它停在哪。
-   要补的话得再加一条帧，把 `onKnob1Pressed()` 这类回调暴露出来。
-5. **曲库不支持 SMPTE 时间基准**，也不还原弯音/控制器/歌词。见 9.12 的限制。
-
-
-### 9.9 踩过的坑（省得再踩一遍）
-
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 编译报 `stm32f1xx_hal_uart.h: No such file` | 当初生成工程时勾了"只复制必要库文件"，UART 被精简掉了 | CubeMX 重新生成即可补回 |
-| 能发不能收 | PB10/PB11 接反，或者两边没共地 | TX→RX、RX→TX，GND 必须连 |
-| 收到一堆乱码 | 波特率不是 115200，或 ESP32 那边是 74880 的启动日志 | 网页连接前先等 ESP32 启动完 |
-| 弹两个音就卡住 | DMA 配成了 Normal 而不是 Circular，缓冲填满就停 | CubeMX 里改成 Circular |
-| 声音延迟忽然变大 | 优化等级被改回 -O0，Flash 溢出跑到录音区 | 见 9.6 |
-| 录音回放全是噪音 | 代码超过 36 KB 压到了 `0x08009000` | 同上，看 map 文件里 text 的结束地址 |
-| 改了网页但手机上还是旧界面 | 浏览器缓存了 `GET /` 的响应 | 已给 HTTP 加 `Cache-Control: no-store`；老固件时期手动清一下缓存或换隐私窗口 |
-
----
-
-### 9.10 网页和板子为什么"弹出的音不一样"（已修）
-
-老网页把 15 个键写成固定的 `60,62,64,65,67,69,71,72,74,76,77,79,81,83,84`（C4 起的 C 大调），
-而板子算音高走的是：
-
-```c
-note = 12 * Octave_Index + Major_Index + Major_scale[按第几格]
-```
-
-`Major_scale = {0,2,4,5,7,9,11,12,14,16,17,19,21,23,24}`。
-
-八度 5、C 大调时两边碰巧一致，**一旦拧了八度或大调就全错位**：
-网页点"第一个键"永远发 60，板子上按同一个键却变成别的音；反过来板子在八度 2 上按第一个键是 24，
-网页却还在显示 C4。于是就成了"音调对不上、有的音网页能弹硬件弹不出来"。
-
-修法是**不把音高交给网页**：
-
-1. 新增 `KEY_NOTE` 帧，网页只发"第几格"。
-2. STM32 用 `MIDI_NoteByIndex()` 现算，这个函数同时被硬件扫键、录制扫键、网页三处调用，
-   **只有一份音高算法，不存在两边漂移**。
-3. 网页上的音名自己按同一个公式算出来显示，八度/大调一变，`PARAM_RPT` 一到就重画。
-
-范围提示：`Octave=7, Major=11` 时最高格是 84+11+24 = 119，仍在 0~127 内；
-但如果以后把 `Major_scale` 加宽，`MIDI_NoteByIndex()` 会返回 -1，网页会提示"这几个键超出音域"。
-
-### 9.11 ~~网页怎么"替手按键"（K1~K5 对照）~~（已删除）
-
-> **这一节作废了。** 菜单没了之后，`KEY_EVENT` 帧、`vkey_push` 虚拟键队列、
-> `UI_Key()` 全部删掉——没有菜单可点，也就不需要"替手按键"。
-> `UI_STATE` 仍然保留，但只剩 `SCREEN(恒为 8=弹奏) / PAGE / CURSOR / FLAGS`，
-> 用途变成"让网页知道 OLED 的旋钮光标停在哪一行"，对应网页顶部那句提示。
-
-### 9.12 曲库：把 MIDI 交给 ESP32 放
-
-**一句话**：STM32 不再存曲子，只负责"收到一个音符就发声"；曲子的存储、解析、
-按毫秒调度全在 ESP32 那边。
-
-#### 为什么换人干
-
-| | 原来（STM32 录放） | 现在（ESP32 曲库） |
-|---|---|---|
-| 存储 | 片内 Flash 4×6 KB = 24 KB | FAT 分区 9 MB |
-| RAM | 录制缓冲 `Data[6000]` = 6 KB | 事件表放 PSRAM（8 MB 可用） |
-| 曲子从哪来 | 只能在板子上现弹现录 | 手机上传任意标准 `.mid` |
-| 能放几首 | 4 段，每段几十秒 | 几百首，单曲最长按 Flash 算 |
-| 音色 | 录制时锁死一个音色 | 还原 `.mid` 里的 Program Change，多乐器 |
-| 换曲 | 重录 | 点一下 |
-
-#### 怎么工作
-
-```
-手机 ──POST /api/upload──► ESP32 写 /midi/xxx.mid（FAT，13.3MB，与 MP3 共用）
-手机 ──POST /api/play?n= ─► 解析 → 事件数组（见下）→ 排序
-        loop() 里每圈：
-          now = millis() - 起点
-          while (事件[i].t <= now) 发一帧 NOTE 给 STM32
-```
-
-- **解析**：扫两遍。第一遍只收 `0xFF 0x51`（Tempo），建一张 `tick → 微秒/四分音符`
-  的表；第二遍按表把 tick 换算成毫秒，只保留 NoteOn / NoteOff / ProgramChange。
-  分两遍是因为多轨文件里第 2 轨的事件不能拿第 1 轨末尾的速度去算。
-- **排序**：多轨合并后按时间戳 `qsort` 一次，播放时就是一条线性时间轴。
-- **调度**：不用定时器、不开任务，就在 `loop()` 里比 `millis()`。误差 1~3 ms，
-  听感上听不出来，好处是绝不和"网页转发帧"抢 `Serial1`。
-- **通道**：`.mid` 的通道 `n` 映射到 VS1053 通道 `n`，只有通道 0 挪到 15 ——
-  这样放曲子永远碰不到你手上那 15 个键的通道 0。通道 9（鼓）保持原样。
-- **收尾**：最后一个事件之后多等 1.5 秒（等余音落下去），再发 `PANIC` 清通道 1~15。
-
-#### HTTP 接口
-
-| 接口 | 方法 | 参数 | 说明 |
-|---|---|---|---|
-| `/api/list` | GET | — | 文件清单 + 剩余空间 + 当前播放状态 |
-| `/api/upload` | POST | multipart 字段 `f` | 边收边写 FAT，不进 RAM |
-| `/api/play` | POST | `n=文件名` | 解析并开始播放 |
-| `/api/ctl` | POST | `a=stop\|pause\|resume` | 停 / 暂停 / 继续 |
-| `/api/del` | POST | `n=文件名` | 删除 |
-
-播放进度通过 WebSocket **文本帧**推给网页（`{"pl":{"s":1,"p":45,...}}`），
-同时用 `PLAYER` 帧告诉 STM32 一句，让 OLED 上能显示 `PLAY 45%`。
-
-#### 已知限制
-
-- **不支持 SMPTE 时间基准**（`division` 最高位为 1 的文件），这种格式极少见。
-- **只还原音符和音色**。弯音、控制器、歌词、SysEx 全部跳过——VS1053 是 GM 合成器，
-  这些本来就表现不出来多少。
-- **复音数受 VS1053 限制**。原曲同时十几个音的话会掉音，这是硬件上限。
-- **上传时会中断播放**。上传期间 `loop()` 被 HTTP 占住，播放器不跑，
-  攒下的过期事件结束后会一次性爆出来，所以上传开始时直接停曲。
-
-
-`UI_STATE.FLAGS` 现在只有三位：bit0 = ESP32 正在放曲，bit1 = 已暂停，bit2 = OLED 判定离线。
-
-### 9.13 自动演奏时的音色、亮灯与音量
-
-**播放中改音色（旋钮和网页都算）**
-
-`.mid` 里的 Program Change 一般在开头发一次，把播放通道设成它自己的配器。
-用户中途转旋钮时，`link.c` 的 `LINK_P_INSTRUMENT` 分支会把同一个音色推到 1~15 通道
-（跳过 9 号鼓通道），并置 `player_prog_lock`；此后曲子再发 `CH_PROG` 一律忽略。
-锁在"开始放下一首"（`PLAYER.state` 0→1）和"停止"（`PANIC`）时自动解开，
-所以下一首仍然按它自己的配器放。
-
-**网页琴键为什么会亮**
-
-`playerPump()` 每发一个 NOTE 就更新 `gAct[128]`（计数而非布尔——同一音高可能被
-旋律轨和伴奏轨同时触发），有变化时最多 50 ms 推一次 `{"act":[60,64,67]}`。
-网页拿绝对音高跟当前 15 格的 `noteOf(i)` 比对，对得上就加 `.auto` 绿框。
-
-所以**曲子的音高必须落在当前八度/大调覆盖的那 15 个音里才会亮**，超出就不亮——
-那不是坏了，是那 15 格本来就没有那个键。放曲子前把八度调到和曲子一致即可。
-
-**为什么"音量"滑块以前没用**
-
-`VS1053_MIDI_SetVolume()` 发的是 CC7。实时 MIDI 补丁下 CC7 只影响之后触发的音，
-还会被音色自己的音量包络盖住，实测基本听不出来；能听见的是 CC11（表情），
-但它只作用于一个通道，管不到播放用的 1~15。
-
-现在 `LINK_P_VOLUME` 直接写 **SCI_VOL(0x0B)**：DAC 之后的总衰减，
-`0x00` = 0 dB 最响、`0xFE` 静音，全局立刻生效，弹奏和播放一起变。
-`MIDI_Set_all()` 上电时铺到 125，并给 16 个通道都发 CC7=127 兜底。
-
-**"放曲子声音偏小"的三个来源，各治一个**
-
-| 来源 | 实测依据 | 处理 |
-|---|---|---|
-| `.mid` 力度本来就低 | 《遇见_人声_扒谱》858 个音里 422 个在 40~69 | 播放器把力度抬 35%，且不低于 45 |
-| 播放通道的 CC7 是默认 100，比手弹的 125 小 | 手弹只听通道 0 | 上电把 16 个通道全设 127 |
-| 芯片输出没到满 | 默认不确定 | SCI_VOL 直接给 0 dB |
-
-> 顺便一个结论：拿《遇见_人声_扒谱.mid》测试时"只有钢琴好听"是**文件本身**的原因——
-> 它只有一个通道（通道 0）、一次 Program Change（program 0 = Acoustic Grand Piano）、
-> 858 个音全在这一条旋律上。不是硬件不出别的音色。想听别的音色，
-> 放曲子时转一下旋钮就行（见本节第一条）。
-
-**暂停要掐音**
-
-VS1053 的 NoteOn 会一直响到 NoteOff，所以"暂停"不能只是不推进事件——
-那会让整首曲子在暂停后继续嗡。`/api/ctl?a=pause` 会先发一次 `PANIC`
-（1~15 通道 All Notes Off），再把高亮清空，然后才冻结时间轴。
-恢复时从暂停点继续，之前那些音的 NoteOff 仍会按时发出去。
-
-### 9.14 MP3 播放与联网
-
-**为什么必须提波特率**
-
-MP3 码流要挤这条 UART。115200 只有 11.25 KB/s，而 128 kbps 的歌要 16 KB/s，
-塞不进去。现在两边都改成 **921600**（APB1 36 MHz / 921600 = 39.0625，BRR 误差为 0）。
-配套改了三处：DMA 接收缓冲 128 → 1024、帧载荷上限 16 → 255、`link_send`
-的暂存数组挪到静态区（262 字节放栈上会顶到 1 KB 的栈）。
-
-**流控是怎么做的**
-
-ESP32 每发一块 240 字节就停住，等 STM32 回 `AUDIO_ACK` 才发下一块。
-STM32 收到后写进 VS1053 的 SDI（每 32 字节等一次 DREQ），写完才应答。
-921600 下一来一回约 3 ms，算下来 60~70 KB/s，320 kbps 也不卡。
-不流控的话 VS1053 内部那 2 KB 流缓冲会被冲爆，声音变成断续的。
-
-**为什么放歌时弹不响**
-
-VS1053 的"实时 MIDI"是**加载了补丁**的特殊状态，和 MP3 解码互斥：
-带补丁时它只认 MIDI 字节，不带补丁时才是普通解码器。切一次要复位重载，几百毫秒。
-
-所以进 MP3 模式前先卸补丁，停止后再装回去；装完还要 `MIDI_Set_all()`
-把 16 个通道的音色/音量/效果重新铺一遍，否则参数全回到默认。
-另有 **3 秒看门狗**：ESP32 断线、网页关掉后不会再有 AUDIO 帧，
-超时自动切回 MIDI 模式——不然琴会永远哑着。
-
-**联网：AP + STA 双模**
-
-`net_ext.h` 把 WiFi 从纯 AP 改成 `WIFI_AP_STA`：热点 `192.168.4.1` 照旧，
-额外连一个路由器。手机连同一个路由器就能用 `midi.local` 或 DHCP 分到的 IP
-打开本页，而且**还能上网**（热点模式下手机是没有外网的）。
-SSID/密码存 NVS，掉线后 20 秒重试一次。
-
-> 不要把网页直接托管到 GitHub Pages：手机连热点时没有外网，打不开；
-> 就算有外网，Pages 是 https，页面里连 `ws://` 会被当成混合内容拦掉。
-
-**从 GitHub 更新网页（正确的用法）**
-
-GitHub 只当"文件仓库"，网页由 ESP32 自己取、自己发：
-
-```
-点"从 GitHub 更新网页"
-  → ESP32 用 HTTPS 拉 raw.githubusercontent.com/.../ESP32/web/index.html
-  → 存进 FAT 的 /web/index.html
-  → 之后 GET / 优先发这一份；文件不存在或小于 512 字节就回落到内置 PAGE_HTML
-```
-
-好处是改界面只要推 GitHub、板上点一下，不用重烧固件；
-拉失败、拉半截、格式不对都不会变砖，因为内置那份永远在。
-代价是两份 HTML 要同步——`ESP32/web/index.html` 是从 `.ino` 的 `PAGE_HTML`
-导出来的，改完记得重新导出一次。
-
-## 10. ESP32 桥接固件（MIDI_Bridge）
-
-> 2026-12-08 新增。型号已确认为 **ESP32-S3-N16R8 NANO**：ESP32-S3R8 主控（QFN56，双核 240 MHz，
-> 封装内 8 MB Octal PSRAM）、外挂 16 MB Flash、板载 5V→3.3V LDO 800 mA、Type-C 原生 USB（非 CH340）、
-> 尺寸 52×21 mm。固件在 `ESP32/MIDI_Bridge/MIDI_Bridge.ino`。
-
-### 10.1 这块板子为什么够用
-
-| 指标 | 数值 | 对本项目意味着 |
-|---|---|---|
-| 主控 | ESP32-S3R8，双核 240 MHz | 跑 Web 服务器 + WebSocket + 转发，占用不到 5% |
-| PSRAM | 8 MB（Octal，封装内） | 网页 HTML、缓冲随便放 |
-| Flash | 16 MB | 网页可以直接编译进固件，不用 LittleFS |
-| 无线 | 2.4 GHz WiFi + BLE 5 | 热点模式演示，不依赖现场路由器 |
-| 供电 | 板载 LDO 800 mA | WiFi 峰值 500 mA 也扛得住（前提：独立供电） |
-
-### 10.2 引脚决策：为什么是 GPIO17 / 18
-
-这块板子引出了 28 个 IO，但**能安全用的没那么多**。下面这些必须避开：
-
-| 引脚 | 为什么不能用 |
-|---|---|
-| GPIO19 / GPIO20 | 原生 USB 的 D- / D+，板上 Type-C 直连，一占用就掉线 |
-| GPIO0 | BOOT 按键 |
-| GPIO45 / GPIO46 | strapping 脚，说明书自己写了"不要加上拉电阻，否则主控无法工作" |
-| GPIO48 | 板载 WS2812 状态灯（本固件拿它当运行指示） |
-| GPIO37 | 与内置 Octal PSRAM 相关，不稳 |
-| GPIO39 ~ 42 | JTAG（MTCK/MTDO/MTDI/MTMS），占了就没法在线调试 |
-| GPIO43 / 44 | UART0，本板没有引出 |
-
-剩下的 01~14、15~18、21、38 里选 **GPIO17（RX）/ GPIO18（TX）**，理由：
-它们在右侧排针第 7、8 脚，**彼此相邻**，飞线最短；不在任何 strapping / USB / JTAG / PSRAM 名单里；
-而且 ESP32-S3 的 UART 可以映射到任意 GPIO，不用担心"默认串口脚"这回事。
-
-### 10.3 固件架构：一半当管道，一半当播放器
-
-```
-上行： UART 收到的字节 ──(攒 3ms)──► WebSocket 二进制帧 ──► 浏览器
-下行： 浏览器二进制帧 ─────────────► 原样写进 UART ──► STM32
-播放： /midi/*.mid ──解析──► 事件数组 ──playerPump()──► NOTE/CH_PROG 帧 ──► STM32
-```
-
-**网页弹琴这一路，ESP32 完全不解释协议**——不认识帧头、不算 CRC、不懂命令码。原因有三条：
-
-1. 协议逻辑只写一份（放在网页的 JS 里），不会出现"STM32 改了、ESP32 忘了改"的错位。
-2. STM32 加新帧类型时，ESP32 换个网页就行，管道本身不用动。
-3. 排查问题时，网页日志里看到的就是线上真实字节，没有被中间层"美化"。
-
-**曲库这一路是新增的，它没法当管道**：曲子存在 ESP32 自己的 Flash 里，它必须解析
-`.mid`、按毫秒调度、自己组帧。这部分在 `midi_player.h`，只发四种帧
-（`NOTE` / `CH_PROG` / `PLAYER` / `PANIC`），且**只写不读**——STM32 的回帧仍然由
-管道原样转给网页，两条路互不干扰。
-
-这也是为什么播放器不单开 FreeRTOS 任务：`Serial1` 只有一个，两条写路径放在同一个
-`loop()` 里天然串行，省掉一把锁，也不可能把一个帧写断。
-
-上行为什么要"攒 3 ms"：一个音符帧只有 10 字节，若逐字节发 WebSocket，每帧光头部就 6 字节，
-手机会收到几千个微小消息而卡顿。攒 3 ms 能把一整帧甚至连续几帧合成一个消息，人耳完全无感。
-
-### 10.4 Arduino IDE 必须设置的 5 项
-
-**选错就跑不起来，这是 N16R8 板子最经典的坑：**
-
-| 选项 | 必须选 | 选错的后果 |
-|---|---|---|
-| Board | **ESP32S3 Dev Module** | — |
-| Flash Size | **16MB (128Mb)** | 只能用 4 MB，分区表对不上 |
-| PSRAM | **OPI PSRAM** | R8 是 Octal PSRAM，选 QSPI 会启动崩溃 |
-| USB CDC On Boot | **Enabled** | 串口监视器一片空白，看不到任何 print |
-| Partition Scheme | **Custom（工程自带 partitions.csv，1.625MB APP / 13.3MB FATFS）** | 选成内置 3MB APP/9.9MB FATFS 也能跑，但拿不到扩出来的空间；没有 FAT 分区则曲库挂不上 |
-
-> 这五项已经写进 `sketch.yaml`，用 Arduino IDE 打开这个工程会自动套用，不用手点。
-
-依赖库：库管理器搜 **arduinoWebSockets**（作者 Markus Sattler），装 2.4.0 以上。
-
-### 10.5 烧录与首次验证
-
-1. Type-C 插电脑（**先别接 STM32**），设备管理器里应出现一个 COM 口
-2. 打开 `ESP32/MIDI_Bridge/MIDI_Bridge.ino`，按 10.4 配置好，点上传
-3. 打开串口监视器（115200），应看到：
-
-```
-=== MIDI Keyboard Web Bridge 启动 ===
-[UART] 115200 bps  RX=GPIO17  TX=GPIO18
-[WiFi] 热点已开启 : MIDI-Keyboard
-[HTTP] 网页地址 http://192.168.4.1/
-```
-
-4. 手机连 WiFi `MIDI-Keyboard`，密码 `midi123456`
-5. 浏览器打开 `http://192.168.4.1/`，右上角 `WiFi` 灯应亮绿
-6. 接上 3 根线（PB10→GPIO17、PB11→GPIO18、GND→GND），给整板上电
-7. **在键盘上选一个模式**（否则 STM32 只显示菜单、不发声也不上报）
-8. 网页点"握手 HELLO" → 日志应出现 `ACK 应答 HELLO → 成功`，
-   之后每 500 ms 自动刷 `STATE` / `PARAM_RPT` / `DIAG`
-
-**通过标准**：`STM32` 状态灯变绿，且日志里持续出现 `STATE` / `PARAM_RPT`。
-
-### 10.6 故障速查
-
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 串口监视器一片空白 | USB CDC On Boot 没开 | 见 10.4，改完重新编译上传 |
-| 上传报 "Failed to connect" | 没进下载模式 | 按住 BOOT 再点 RST，然后松开 BOOT |
-| 手机能连 WiFi 但网页打不开 | 用了 `midi.local`，安卓不解析 | 直接输 IP `192.168.4.1` |
-| 网页连上但 STM32 灯不绿 | UART 没接对 / 没共地 / 波特率不对 | 对照 10.2，先量 GND 通不通 |
-| 日志里全是 CRC 错 | 波特率不匹配，或接成了同向（TX-TX） | 确认 115200、交叉接线 |
-| ESP32 反复重启 | 从 Blue Pill 取电，WiFi 峰值把电压拉垮 | 改独立 Type-C 供电，只共地 |
-| 弹音有延迟 | 网页把上行攒太久 / WiFi 信号差 | 见 10.3 的 3 ms 说明 |
-
-### 10.7 国内网络装 ESP32 开发板包（本次踩坑记录）
-
-`github.com` 在开发机上**不可达**（`curl` 直连 21 秒超时），而 ESP32 的工具链全部放在
-GitHub Releases 上，`arduino-cli core install` 会直接失败：
-
-```
-Get "https://github.com/espressif/crosstool-NG/releases/download/...":
-dial tcp 57.155.223.240:443: connectex: ... failed to respond
-```
-
-**解决办法：乐鑫官方国内镜像 `dl.espressif.cn`**（实测 0.15 s 响应、6~8 MB/s）。
-把索引里的链接整体换掉即可：
-
-```powershell
-$idx = "$env:LOCALAPPDATA\Arduino15\package_esp32_index.json"
-$s = [IO.File]::ReadAllText($idx).Replace(
-       'https://github.com/', 'https://dl.espressif.cn/github_assets/')
-[IO.File]::WriteAllText($idx, $s)
-```
-
-但注意：**`core install` 每次都会重新拉取索引，把这个替换覆盖掉**。
-真正可靠的做法是**先把所有 zip 预下载到 staging 目录**，让安装器直接复用：
-
-```
-%LOCALAPPDATA%\Arduino15\staging\packages\
-```
-
-只要文件名和 checksum 对得上，即使索引里还是 github 地址，也不会真的去下载。
-
-本次选的是 **esp32:esp32@3.3.0**，不是最新的 4.0.0：3.3.0 依赖只有 10 个包，
-4.0.0 有 19 个（按芯片拆了 libs），且 3.3.0 社区验证更充分。合计下载约 1.6 GB。
-
-### 10.8 已完成的编译验证（2026-12-08）
-
-用 `arduino-cli` + esp32 core 3.3.0 实际编译通过，FQBN：
-
-```
+```text
 esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=custom,USBMode=hwcdc
 ```
 
-结果：**0 error，本项目 0 warning**
+```powershell
+arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=custom,USBMode=hwcdc" --build-path build ESP32\MIDI_Bridge
+arduino-cli upload  -p COM4 --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=custom,USBMode=hwcdc" --build-path build ESP32\MIDI_Bridge
+```
 
-| 项目 | 占用 | 上限 |
-|---|---|---|
-| Flash | 1,005,455 字节（31%） | 3,145,728 字节（3 MB APP） |
-| RAM | 49,252 字节（15%） | 327,680 字节 |
+也可用 `ESP32\MIDI_Bridge\build\MIDI_Bridge.ino.merged.bin` 从地址 `0x0` 整片烧录。分区表必须使用工程自带的自定义分区，否则 FFat 曲库挂载失败。
 
-体积大是因为 WiFi + WebServer + WebSockets 三个库整包链接进来了，
-1 MB 对 16 MB Flash 完全不是负担，不用去抠。
+### 3. 修改网页后的固定流程
 
-依赖库：**WebSockets 2.7.2**（作者 Markus Sattler，库管理器里搜 `WebSockets`，
-不要搜 `arduinoWebSockets`——那是另一个只有客户端的库，装错了编译会报
-`WebSocketsServer.h: No such file`）。
+```powershell
+# 1) 修改 ESP32/web/index.html（唯一真源）
+# 2) 重新生成固件内置头文件
+powershell -ExecutionPolicy Bypass -File ESP32\tools\gen_web_page.ps1
+# 3) 重新编译并烧录 ESP32
+# 4) 推送到 main，GitHub Actions 自动发布 ESP32/web 到 Pages
+```
+
+开机动画资源更新后运行 `ESP32\tools\gen_boot_anim.ps1` 重新生成 `boot_anim.h`。
 
 ---
 
-## 许可证
+## 通信协议摘要
 
-本项目代码采用 **MIT License**，见 [LICENSE](LICENSE)。欢迎 fork、修改、拿去用。
+STM32 ↔ ESP32 使用轻量二进制帧，完整定义见 `App/Inc/link.h`：
 
-第三方组件说明：
+```text
+| A5 | 5A | VER(0x01) | TYPE | SEQ | LEN | PAYLOAD[LEN] | CRC8 |
+```
 
-- `Drivers/` 下的 STM32 HAL 与 CMSIS 由 STMicroelectronics 提供，遵循各自目录里的 `LICENSE.txt`
-- VS1053 数据手册（`VS1053_cn.pdf`）**未随仓库分发**，请到 VLSI Solution 官网获取
-- ESP32 侧依赖 [WebSockets](https://github.com/Links2004/arduinoWebSockets)（Markus Sattler，LGPL-2.1）
+- CRC8：多项式 `0x07`，初值 `0x00`，覆盖 `VER..PAYLOAD`。
+- 常用类型：`0x02 NOTE`、`0x03 PARAM_SET`、`0x04 PARAM_RPT`、`0x05 STATE`、`0x07 KEY_NOTE`、`0x09 UI_STATE`、`0x0A PLAYER`、`0x0F AUDIO`、`0x11 AUDIO_ACK`、`0x12 APP_STATE`。
+- 双方算法必须保持一致：STM32 在 `link.c`，ESP32 在 `MIDI_Bridge.ino`，网页在 `index.html`。
+
+---
+
+## 使用注意
+
+- ESP32 请使用独立 Type-C 供电（充电头/充电宝），不要从 Blue Pill 的 5V 取电；两板必须共地。
+- ESP32 GPIO 不耐 5V，串口与按键信号均为 3.3V 逻辑。
+- 线上蓝牙页通过 Web Bluetooth 连接（需 Chrome/Edge 等支持浏览器）；本机热点页直接通过 WiFi 访问。
+- 产品说明书随提交材料提供（`03_产品说明书/`）。

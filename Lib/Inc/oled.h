@@ -1,3 +1,8 @@
+/**
+ * @file    oled.h
+ * @brief   SSD1306 OLED 显存绘制与分页刷新接口
+ */
+
 #ifndef __OLED_H__
 #define __OLED_H__
 

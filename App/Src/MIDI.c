@@ -1,397 +1,458 @@
+/**
+ * @file    MIDI.c
+ * @brief   MIDI 弹奏核心：参数管理、旋钮调节、键盘扫描与发声
+ *
+ * 模块职责：
+ *   1. 维护通道 0 的音色/八度/大调/音量等参数真值；
+ *   2. 把两个旋钮和网页下发的参数变更同步到 VS1053 与协议上报；
+ *   3. 扫描 3x5 键盘并完成消抖、发音、松音；
+ *   4. 初始化 OLED、编码器、VS1053 与外部事件回调。
+ *
+ * 依赖关系：
+ *   - 硬件驱动：VS1053（含实时 MIDI 补丁）、OLED、键盘、编码器、DWT 延时；
+ *   - 上行协议：link.h（参数回传、按键事件、应用状态）；
+ *   - 显示层：MODE.c 只读取本模块维护的参数结构。
+ */
+
 #include "MIDI.h"
 #include "link.h"
 
+/* ============================================================================
+ * 一、全局参数与状态
+ * ========================================================================== */
 
-MIDI_Parameters* MIDI_Param;                          //MIDI通道参数句柄
+MIDI_Parameters *MIDI_Param;                    /* 当前生效的参数对象 */
 
-//自然大调的音程结构:全全半全全全半，15 键覆盖两个八度多一个音
+/* 自然大调音程：全全半全全全半，15 个键覆盖两个八度多一个音 */
 const char Major_scale[15] = {
-		0, 2, 4, 5, 7, 9, 11,
-        12,14,16,17,19,21,23,
-        24
+    0, 2, 4, 5, 7, 9, 11,
+    12, 14, 16, 17, 19, 21, 23,
+    24
 };
 
-uint8_t active_page = 1;   //当前显示哪个旋钮的参数页(旋钮回调写,MODE.c 只读)
+uint8_t active_page = 1;                         /* 当前旋钮参数页：1 或 2 */
+volatile uint8_t MIDI_LastNote = 0xFF;           /* 最近发声的音高，0xFF=无 */
 
-//默认使用VS1053的MIDI合成器的的通道0
+/* 通道 0 默认参数：中央 C 八度、C 大调、钢琴音色、音量 125 */
 MIDI_Parameters Channel0_MIDI_param = {
-		.Channel = 0,
-		.Instrument_Index = 0,
-		.Octave_Index = 5,
-		.Major_Index = 0,
-		.DamperPedal_state = Closed,
-		.Modulation = 0,
-		.Reverb = 0,
-		.Chorus = 0,
-		.Expression = 100,
-		.Volume = 125,
-		.EarSpeaker = 3,
+    .Channel = 0,
+    .Instrument_Index = 0,
+    .Octave_Index = 5,
+    .Major_Index = 0,
+    .DamperPedal_state = Closed,
+    .Modulation = 0,
+    .Reverb = 0,
+    .Chorus = 0,
+    .Expression = 100,
+    .Volume = 125,
+    .EarSpeaker = 3,
 };
 
 BtnState keyboard[3][5] = {
-      {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
-      {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
-      {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed}
+    {Unpressed, Unpressed, Unpressed, Unpressed, Unpressed},
+    {Unpressed, Unpressed, Unpressed, Unpressed, Unpressed},
+    {Unpressed, Unpressed, Unpressed, Unpressed, Unpressed}
 };
 
-Knob1_SettingState  Knob1_settingstate = Instrument_setting;                //初始化编码器1设置状态为乐器设置.
-Knob2_SettingState  Knob2_settingstate = DamperPedal_setting;                //初始化编码器2设置状态为延音踏板设置.
-
-/* 最近按下的音高，0xFF = 没键按住。OLED 靠它显示"现在弹的是什么音"，
-   让屏上的反馈和网页琴键的亮灯对得上。 */
-volatile uint8_t MIDI_LastNote = 0xFF;
-
-/* note(0~127) → 音名，如 60 → "C4"。MIDI 约定 60 是中央 C = C4，
-   所以八度号取 note/12 - 1。 */
-static const char *Note_Name[12] = {
-	"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
-};
-
-const char* MIDI_NoteName(uint8_t note){
-	static char buf[8];
-	uint8_t oct;
-	if (note > 127){
-		return "";
-	}
-	oct = (uint8_t)(note / 12);
-	oct = (oct == 0) ? 0 : (uint8_t)(oct - 1);          /* 避免 uint8 在 0 时下溢 */
-	sprintf(buf, "%s%d", Note_Name[note % 12], oct);
-	return buf;
-}
-
-/* 总音量只有一个入口：旋钮转、网页拖，全都落到这里。
-   写三个地方 —— 参数结构体（真值）、SCI_VOL（芯片）、PARAM_RPT（告诉网页）。
-
-   为什么不用 MIDI 的 CC7：CC7 是"每个通道的音量"，在 VS1053 的实时 MIDI 补丁下
-   几乎听不出变化，而且管不了播放曲子的 1~15 通道。SCI_VOL 是 DAC 之后的全局衰减，
-   一改立刻响遍全机，包括正在放的那首歌。 */
-void MIDI_SetVolume(uint8_t vol){
-	if (vol > 127){
-		vol = 127;
-	}
-	if (MIDI_Param != 0){
-		MIDI_Param->Volume = vol;
-	}
-	VS1053_SetOutputVolume(&hvs1053, vol);
-	Link_SendParamReport();                 /* 网页滑块和 OLED 第 1 页第 4 行都吃这一包 */
-}
-
-/* 混响房间大小：0=关，1~15=房间大小。旋钮 2 第 3 档和网页滑块都走这里。 */
-void MIDI_SetReverb(uint8_t room){
-	if (room > 15) room = 15;
-	if (MIDI_Param != 0){
-		MIDI_Param->Reverb = room;
-	}
-	VS1053_SetReverb(&hvs1053, room);
-	Link_SendParamReport();
-}
-
-/* EarSpeaker 空间效果：0关 1最少 2正常 3强悍。旋钮 2 第 4 档和网页都走这里。 */
-void MIDI_SetEarSpeaker(uint8_t mode){
-	if (mode > 3) mode = 3;
-	if (MIDI_Param != 0){
-		MIDI_Param->EarSpeaker = mode;
-	}
-	VS1053_SetEarSpeaker(&hvs1053, mode);
-	Link_SendParamReport();
-}
-
-
-//////////////////////////////////////////////////////////编码器处理函数部分////////////////////////////////////////////////////////////////////////////////
-//编码器E1顺时针旋转的处理函数
-void onKnob1Forward(){
-	active_page = 1;
-	if (Knob1_settingstate == Instrument_setting)
-	{
-		MIDI_Param->Instrument_Index++;
-		if (MIDI_Param->Instrument_Index > 127){
-			MIDI_Param->Instrument_Index = 0;
-		}
-		VS1053_MIDI_SetInstrument(&hvs1053, MIDI_Param->Channel, MIDI_Param->Instrument_Index);
-	}
-	else if (Knob1_settingstate == Octave_setting)
-	{
-		MIDI_Param->Octave_Index++;
-		if (MIDI_Param->Octave_Index > 7){
-			MIDI_Param->Octave_Index = 1;
-		}
-	}
-	else if (Knob1_settingstate == Major_setting)
-	{
-		MIDI_Param->Major_Index++;
-		if (MIDI_Param->Major_Index > 11){
-			MIDI_Param->Major_Index = 0;
-		}
-	}
-	else if (Knob1_settingstate == Volume_setting)
-	{
-		int16_t v = MIDI_Param->Volume + 6;
-		if (v > 127){
-			v = 127;
-		}
-		MIDI_SetVolume((uint8_t)v);
-	}
-}
-
-//编码器E2顺时针旋转的处理函数
-void onKnob2Forward(){
-	active_page = 2;
-	if (Knob2_settingstate == DamperPedal_setting)
-	{
-		MIDI_Param->DamperPedal_state = (MIDI_Param->DamperPedal_state == Open) ? Closed : Open;
-		VS1053_MIDI_SetDamperPedal(&hvs1053, MIDI_Param->Channel, MIDI_Param->DamperPedal_state);
-	}
-	else if (Knob2_settingstate == Expression_setting)
-	{
-		MIDI_Param->Expression += 6;
-		if (MIDI_Param->Expression > 127){
-			MIDI_Param->Expression = 0;
-		}
-	}
-	else if (Knob2_settingstate == Reverb_setting)
-	{
-		uint8_t r = (uint8_t)MIDI_Param->Reverb + 1;
-		if (r > 15) r = 0;
-		MIDI_SetReverb(r);
-	}
-	else if (Knob2_settingstate == EarSpeaker_setting)
-	{
-		MIDI_SetEarSpeaker((uint8_t)((MIDI_Param->EarSpeaker + 1) % 4));
-	}
-}
-
-//编码器E1逆时针旋转的处理函数
-void onKnob1Backward(){
-	active_page = 1;
-	if (Knob1_settingstate == Instrument_setting)
-	{
-		MIDI_Param->Instrument_Index--;
-		if (MIDI_Param->Instrument_Index < 0){
-			MIDI_Param->Instrument_Index = 127;
-		}
-		VS1053_MIDI_SetInstrument(&hvs1053, MIDI_Param->Channel, MIDI_Param->Instrument_Index);
-	}
-	else if (Knob1_settingstate == Octave_setting)
-	{
-		MIDI_Param->Octave_Index--;
-		if (MIDI_Param->Octave_Index < 1){
-			MIDI_Param->Octave_Index = 7;
-		}
-	}
-	else if (Knob1_settingstate == Major_setting)
-	{
-		MIDI_Param->Major_Index--;
-		if (MIDI_Param->Major_Index < 0){
-			MIDI_Param->Major_Index = 11;
-		}
-	}
-	else if (Knob1_settingstate == Volume_setting)
-	{
-		int16_t v = MIDI_Param->Volume - 6;
-		if (v < 0){
-			v = 0;
-		}
-		MIDI_SetVolume((uint8_t)v);
-	}
-}
-
-//编码器E2逆时针旋转的处理函数
-void onKnob2Backward(){
-	active_page = 2;
-	if (Knob2_settingstate == DamperPedal_setting)
-	{
-		MIDI_Param->DamperPedal_state = (MIDI_Param->DamperPedal_state == Open) ? Closed : Open;
-		VS1053_MIDI_SetDamperPedal(&hvs1053, MIDI_Param->Channel, MIDI_Param->DamperPedal_state);
-	}
-	else if (Knob2_settingstate == Expression_setting)
-	{
-		MIDI_Param->Expression -= 6;
-		if (MIDI_Param->Expression < 0){
-			MIDI_Param->Expression = 127;
-		}
-	}
-	else if (Knob2_settingstate == Reverb_setting)
-	{
-		int8_t r = (int8_t)MIDI_Param->Reverb - 1;
-		if (r < 0) r = 15;
-		MIDI_SetReverb((uint8_t)r);
-	}
-	else if (Knob2_settingstate == EarSpeaker_setting)
-	{
-		MIDI_SetEarSpeaker((uint8_t)((MIDI_Param->EarSpeaker + 3) % 4));
-	}
-}
-
-//编码器1按钮被按下时调用的函数
-void onKnob1Pressed(void){
-	//从一个编码器切到另一个编码器时，第一次按只完成切换、不动 settingstate，第二次按才切档位
-	if (active_page == 2){
-		 active_page = 1;
-		 return;
-	}
-    Knob1_settingstate++;
-    if (Knob1_settingstate > 3)
-    {
-        Knob1_settingstate = 0;
-    }
-}
-
-//编码器2按钮被按下时调用的函数
-void onKnob2Pressed(void){
-	if (active_page == 1){
-		 active_page = 2;
-		 return;
-	}
-    Knob2_settingstate++;
-    if (Knob2_settingstate > 3) {
-    	Knob2_settingstate = 0;
-    }
-}
-
-//////////////////////////////////////////////////////////编码器处理函数部分////////////////////////////////////////////////////////////////////////////////
-
-//各种参数初始设置
-void MIDI_Set_all(MIDI_Parameters* midi_param){
-	  uint8_t ch;
-	  /* 总音量走 SCI_VOL：实测 CC7 在实时 MIDI 补丁下几乎听不出变化，
-	     能听见的是 CC11（表情），但它只能管一个通道，管不了播放用的 1~15 通道。
-	     这里先把芯片音量铺到参数里的值（默认 125），再把 16 个通道的 CC7 都设满，双保险。 */
-	  VS1053_SetOutputVolume(&hvs1053, (uint8_t)midi_param->Volume);
-	  for (ch = 0; ch < 16; ch++){
-		  VS1053_MIDI_SetVolume(&hvs1053, ch, 127);
-	  }
-	  VS1053_MIDI_SetInstrument(&hvs1053, midi_param->Channel, midi_param->Instrument_Index);             //初始化乐器
-	  VS1053_MIDI_SetDamperPedal(&hvs1053, midi_param->Channel, midi_param->DamperPedal_state);           //开启延音踏板
-	  /* 音效全局设置：混响（config1）和 EarSpeaker（SCI_MODE）。
-	     从 MP3 解码模式切回 MIDI、或者刚加载完补丁时芯片会回到默认值，
-	     每次 MIDI_Set_all 都重铺一遍，网页/旋钮上设的值才不会丢。 */
-	  VS1053_SetReverb(&hvs1053, (uint8_t)midi_param->Reverb);
-	  VS1053_SetEarSpeaker(&hvs1053, (uint8_t)midi_param->EarSpeaker);
-}
-
-//整机 App 层初始化(OLED/编码器/VS1053/回调绑定)
-void APP_Init(){
-	  /* SSD1306 上电后 VDD 稳定到能接受指令需要约 100ms（数据手册要求 100ms 上电延时）。
-	     原来只给 30ms，属于"卡在边缘"，电源上升速度不同就会时好时坏：
-	     上电快的时候能亮，上电慢的时候前几条命令被吞掉，屏就黑着。
-	     这里放宽到 200ms，代价只是开机慢一瞬。 */
-	  delay_ms(200);
-	  OLED_Init();                                                                 //初始化OLED
-
-	  OLED_NewFrame();
-	  OLED_PrintASCIIString(0, 0, "OLED_INIT OK", &afont12x6, OLED_COLOR_NORMAL);
-	  VS1053_Config();
-	  OLED_PrintASCIIString(0, 20, "VS1053_Config OK", &afont12x6, OLED_COLOR_NORMAL);
-	  OLED_ShowFrame();
-	  delay_ms(100);
-
-	  Knob_Init();                                                                 //初始化编码器
-	  VS1053_MIDI_Init(&hvs1053);                                                  //开启VS1053的midi功能
-	  VS1053_SetOutputVolume(&hvs1053, 125);                                       //芯片级总音量先拉满（CC7 在实时MIDI补丁下基本无效）
-
-	  //设置编码器的顺时针、逆时针和按钮三种事件回调
-	  Knob_BindRotate(&knob1, onKnob1Forward, onKnob1Backward);
-	  Knob_BindRotate(&knob2, onKnob2Forward, onKnob2Backward);
-	  Knob_BindPressed(&knob1, onKnob1Pressed);
-	  Knob_BindPressed(&knob2, onKnob2Pressed);
-}
-
-//测试键盘按键检测是否正确：按键按下时显示1，松开时显示0.(调试用，未在主流程调用)
-//void keyboard_test(){
-//	char str[50];
-//	OLED_NewFrame();
-//	sprintf (str,"%d  %d  %d  %d  %d",keyboard[0][0],keyboard[0][1],keyboard[0][2],keyboard[0][3],keyboard[0][4]);
-//	OLED_PrintASCIIString(0, 0, str, &afont8x6, OLED_COLOR_NORMAL);
-//	sprintf (str,"%d  %d  %d  %d  %d",keyboard[1][0],keyboard[1][1],keyboard[1][2],keyboard[1][3],keyboard[1][4]);
-//	OLED_PrintASCIIString(0, 20, str, &afont8x6, OLED_COLOR_NORMAL);
-//	sprintf (str,"%d  %d  %d  %d  %d",keyboard[2][0],keyboard[2][1],keyboard[2][2],keyboard[2][3],keyboard[2][4]);
-//	OLED_PrintASCIIString(0, 40, str, &afont8x6, OLED_COLOR_NORMAL);
-//	OLED_ShowFrame();
-//}
-
-//记录上一次键盘按钮信息，防止一直按下一个按键时会重复输出音符
 BtnState lastkeyboard[3][5] = {
-    {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
-    {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed},
-    {Unpressed,Unpressed,Unpressed,Unpressed,Unpressed}
+    {Unpressed, Unpressed, Unpressed, Unpressed, Unpressed},
+    {Unpressed, Unpressed, Unpressed, Unpressed, Unpressed},
+    {Unpressed, Unpressed, Unpressed, Unpressed, Unpressed}
 };
 
-//第 idx 格在当前八度/大调下的 MIDI 音高。硬件扫键和网页 KEY_NOTE 共用，避免两边算法漂移。
-int16_t MIDI_NoteByIndex(uint8_t idx, const MIDI_Parameters* p){
-	int16_t note;
+Knob1_SettingState Knob1_settingstate = Instrument_setting;  /* 旋钮 1 当前档位 */
+Knob2_SettingState Knob2_settingstate = DamperPedal_setting; /* 旋钮 2 当前档位 */
 
-	if (p == 0 || idx > 14){
-		return -1;
-	}
-	note = (int16_t)(12 * p->Octave_Index + p->Major_Index) + Major_scale[idx];
-	if (note < 0 || note > 127){
-		return -1;                                  //超出 MIDI 音高范围，宁可不发声也不要发脏数据
-	}
-	return note;
+/* ============================================================================
+ * 二、音名与参数写入
+ * ========================================================================== */
+
+static const char *Note_Name[12] = {
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+};
+
+const char *MIDI_NoteName(uint8_t note)
+{
+    static char buf[8];
+    uint8_t oct;
+
+    if (note > 127) {
+        return "";
+    }
+    oct = (uint8_t)(note / 12);
+    oct = (oct == 0) ? 0 : (uint8_t)(oct - 1);  /* MIDI 60 = C4 */
+    sprintf(buf, "%s%d", Note_Name[note % 12], oct);
+    return buf;
 }
 
-//MIDI弹奏函数:按下发NoteOn、松开发NoteOff
-//带软件消抖:采样与已确认状态不同时连续 DEBOUNCE_TICKS 圈一致才翻转,
-//滤掉机械键通断抖动在按下瞬间产生的假抬起/假按下,避免事件被打断。
+/**
+ * @brief 修改总音量（SCI_VOL 全局衰减），并同步参数与网页
+ * @note  旋钮、网页滑块都走这一个入口，保证参数/芯片/上报只有一份真值。
+ */
+void MIDI_SetVolume(uint8_t vol)
+{
+    if (vol > 127) {
+        vol = 127;
+    }
+    if (MIDI_Param != 0) {
+        MIDI_Param->Volume = vol;
+    }
+    VS1053_SetOutputVolume(&hvs1053, vol);
+    Link_SendParamReport();
+}
+
+/**
+ * @brief 修改混响房间大小（0=关，1~15=房间大小）
+ */
+void MIDI_SetReverb(uint8_t room)
+{
+    if (room > 15) {
+        room = 15;
+    }
+    if (MIDI_Param != 0) {
+        MIDI_Param->Reverb = room;
+    }
+    VS1053_SetReverb(&hvs1053, room);
+    Link_SendParamReport();
+}
+
+/**
+ * @brief 修改 EarSpeaker 空间效果（0 关 / 1 最少 / 2 正常 / 3 强悍）
+ */
+void MIDI_SetEarSpeaker(uint8_t mode)
+{
+    if (mode > 3) {
+        mode = 3;
+    }
+    if (MIDI_Param != 0) {
+        MIDI_Param->EarSpeaker = mode;
+    }
+    VS1053_SetEarSpeaker(&hvs1053, mode);
+    Link_SendParamReport();
+}
+
+/* ============================================================================
+ * 三、旋钮参数调节（顺时针/逆时针共用同一套步进逻辑）
+ * ========================================================================== */
+
+/**
+ * @brief 在 [min, max] 区间内循环步进
+ */
+static void MIDI_StepWrap(int16_t *value, int16_t delta, int16_t min, int16_t max)
+{
+    int16_t v = (int16_t)(*value + delta);
+    if (v > max) {
+        v = min;
+    } else if (v < min) {
+        v = max;
+    }
+    *value = v;
+}
+
+/**
+ * @brief 在 [min, max] 区间内限幅步进
+ */
+static void MIDI_StepClamp(int16_t *value, int16_t delta, int16_t min, int16_t max)
+{
+    int16_t v = (int16_t)(*value + delta);
+    if (v > max) {
+        v = max;
+    } else if (v < min) {
+        v = min;
+    }
+    *value = v;
+}
+
+static void MIDI_AdjustInstrument(int16_t delta)
+{
+    if (MIDI_Param == 0) {
+        return;
+    }
+    MIDI_StepWrap(&MIDI_Param->Instrument_Index, delta, 0, 127);
+    VS1053_MIDI_SetInstrument(&hvs1053, MIDI_Param->Channel, MIDI_Param->Instrument_Index);
+}
+
+static void MIDI_AdjustOctave(int16_t delta)
+{
+    if (MIDI_Param == 0) {
+        return;
+    }
+    MIDI_StepWrap(&MIDI_Param->Octave_Index, delta, 1, 7);
+}
+
+static void MIDI_AdjustMajor(int16_t delta)
+{
+    if (MIDI_Param == 0) {
+        return;
+    }
+    MIDI_StepWrap(&MIDI_Param->Major_Index, delta, 0, 11);
+}
+
+static void MIDI_AdjustVolume(int16_t delta)
+{
+    int16_t vol;
+    if (MIDI_Param == 0) {
+        return;
+    }
+    vol = MIDI_Param->Volume;
+    MIDI_StepClamp(&vol, delta, 0, 127);
+    MIDI_SetVolume((uint8_t)vol);
+}
+
+static void MIDI_AdjustDamper(void)
+{
+    if (MIDI_Param == 0) {
+        return;
+    }
+    MIDI_Param->DamperPedal_state =
+        (MIDI_Param->DamperPedal_state == Open) ? Closed : Open;
+    VS1053_MIDI_SetDamperPedal(&hvs1053, MIDI_Param->Channel,
+                               MIDI_Param->DamperPedal_state);
+}
+
+static void MIDI_AdjustExpression(int16_t delta)
+{
+    if (MIDI_Param == 0) {
+        return;
+    }
+    MIDI_StepWrap(&MIDI_Param->Expression, delta, 0, 127);
+}
+
+static void MIDI_AdjustReverb(int16_t delta)
+{
+    int16_t room;
+    if (MIDI_Param == 0) {
+        return;
+    }
+    room = MIDI_Param->Reverb;
+    MIDI_StepWrap(&room, delta, 0, 15);
+    MIDI_SetReverb((uint8_t)room);
+}
+
+static void MIDI_AdjustEarSpeaker(int16_t delta)
+{
+    int16_t mode;
+    if (MIDI_Param == 0) {
+        return;
+    }
+    mode = MIDI_Param->EarSpeaker;
+    MIDI_StepWrap(&mode, delta, 0, 3);
+    MIDI_SetEarSpeaker((uint8_t)mode);
+}
+
+/* 旋钮 1：音色 / 八度 / 大调 / 音量 */
+void onKnob1Forward(void)
+{
+    active_page = 1;
+    switch (Knob1_settingstate) {
+    case Instrument_setting: MIDI_AdjustInstrument(1);  break;
+    case Octave_setting:     MIDI_AdjustOctave(1);      break;
+    case Major_setting:      MIDI_AdjustMajor(1);       break;
+    case Volume_setting:     MIDI_AdjustVolume(6);      break;
+    default: break;
+    }
+}
+
+void onKnob1Backward(void)
+{
+    active_page = 1;
+    switch (Knob1_settingstate) {
+    case Instrument_setting: MIDI_AdjustInstrument(-1); break;
+    case Octave_setting:     MIDI_AdjustOctave(-1);     break;
+    case Major_setting:      MIDI_AdjustMajor(-1);      break;
+    case Volume_setting:     MIDI_AdjustVolume(-6);     break;
+    default: break;
+    }
+}
+
+/* 旋钮 2：延音 / 力度 / 混响 / EarSpeaker */
+void onKnob2Forward(void)
+{
+    active_page = 2;
+    switch (Knob2_settingstate) {
+    case DamperPedal_setting: MIDI_AdjustDamper();           break;
+    case Expression_setting:  MIDI_AdjustExpression(6);      break;
+    case Reverb_setting:      MIDI_AdjustReverb(1);          break;
+    case EarSpeaker_setting:  MIDI_AdjustEarSpeaker(1);      break;
+    default: break;
+    }
+}
+
+void onKnob2Backward(void)
+{
+    active_page = 2;
+    switch (Knob2_settingstate) {
+    case DamperPedal_setting: MIDI_AdjustDamper();           break;
+    case Expression_setting:  MIDI_AdjustExpression(-6);     break;
+    case Reverb_setting:      MIDI_AdjustReverb(-1);         break;
+    case EarSpeaker_setting:  MIDI_AdjustEarSpeaker(-1);     break;
+    default: break;
+    }
+}
+
+/* 编码器按键：在另一页时先切回本页，否则切换档位 */
+void onKnob1Pressed(void)
+{
+    if (active_page == 2) {
+        active_page = 1;
+        return;
+    }
+    Knob1_settingstate = (Knob1_SettingState)((Knob1_settingstate + 1) % 4);
+}
+
+void onKnob2Pressed(void)
+{
+    if (active_page == 1) {
+        active_page = 2;
+        return;
+    }
+    Knob2_settingstate = (Knob2_SettingState)((Knob2_settingstate + 1) % 4);
+}
+
+/* ============================================================================
+ * 四、初始化
+ * ========================================================================== */
+
+/**
+ * @brief 把当前参数结构完整铺设到 VS1053
+ */
+void MIDI_Set_all(MIDI_Parameters *midi_param)
+{
+    uint8_t ch;
+
+    if (midi_param == 0) {
+        return;
+    }
+
+    /* 总音量走 SCI_VOL，同时把 16 个通道 CC7 拉满，避免实时 MIDI 补丁下
+       单通道 CC7 音量不明显的问题。 */
+    VS1053_SetOutputVolume(&hvs1053, (uint8_t)midi_param->Volume);
+    for (ch = 0; ch < 16; ch++) {
+        VS1053_MIDI_SetVolume(&hvs1053, ch, 127);
+    }
+    VS1053_MIDI_SetInstrument(&hvs1053, midi_param->Channel, midi_param->Instrument_Index);
+    VS1053_MIDI_SetDamperPedal(&hvs1053, midi_param->Channel, midi_param->DamperPedal_state);
+    VS1053_SetReverb(&hvs1053, (uint8_t)midi_param->Reverb);
+    VS1053_SetEarSpeaker(&hvs1053, (uint8_t)midi_param->EarSpeaker);
+}
+
+/**
+ * @brief 整机应用层初始化：OLED、VS1053、编码器及回调绑定
+ */
+void APP_Init(void)
+{
+    /* SSD1306 上电稳定需约 100ms，留 200ms 余量 */
+    delay_ms(200);
+    OLED_Init();
+
+    OLED_NewFrame();
+    OLED_PrintASCIIString(0, 0, "OLED_INIT OK", &afont12x6, OLED_COLOR_NORMAL);
+    VS1053_Config();
+    OLED_PrintASCIIString(0, 20, "VS1053_Config OK", &afont12x6, OLED_COLOR_NORMAL);
+    OLED_ShowFrame();
+    delay_ms(100);
+
+    Knob_Init();
+    VS1053_MIDI_Init(&hvs1053);
+    VS1053_SetOutputVolume(&hvs1053, 125);
+
+    Knob_BindRotate(&knob1, onKnob1Forward, onKnob1Backward);
+    Knob_BindRotate(&knob2, onKnob2Forward, onKnob2Backward);
+    Knob_BindPressed(&knob1, onKnob1Pressed);
+    Knob_BindPressed(&knob2, onKnob2Pressed);
+}
+
+/* ============================================================================
+ * 五、键盘扫描与弹奏主任务
+ * ========================================================================== */
+
+int16_t MIDI_NoteByIndex(uint8_t idx, const MIDI_Parameters *p)
+{
+    int16_t note;
+
+    if (p == 0 || idx > 14) {
+        return -1;
+    }
+    note = (int16_t)(12 * p->Octave_Index + p->Major_Index) + Major_scale[idx];
+    if (note < 0 || note > 127) {
+        return -1;                              /* 越界不发声，避免脏数据 */
+    }
+    return note;
+}
+
+static void MIDI_HandleKeyChange(uint8_t idx, BtnState raw, MIDI_Parameters *param)
+{
+    uint8_t row = (uint8_t)(idx / 5);
+    uint8_t col = (uint8_t)(idx % 5);
+    int16_t note;
+
+    if (raw == Pressed && lastkeyboard[row][col] != Pressed) {
+        note = MIDI_NoteByIndex(idx, param);
+        if (note >= 0) {
+            VS1053_MIDI_NoteOn(&hvs1053, 0, (uint8_t)note, param->Expression);
+            MIDI_LastNote = (uint8_t)note;
+            Link_NoteKeyActivity();
+        }
+        /* 网页游戏按格号判定，与音高是否越界无关 */
+        Link_SendKeyNote(idx, 100, 1);
+    } else if (raw == Unpressed && lastkeyboard[row][col] == Pressed) {
+        note = MIDI_NoteByIndex(idx, param);
+        if (note >= 0) {
+            VS1053_MIDI_NoteOff(&hvs1053, 0, (uint8_t)note, 0);
+            if (MIDI_LastNote == (uint8_t)note) {
+                MIDI_LastNote = 0xFF;
+            }
+        }
+        Link_SendKeyNote(idx, 0, 0);
+    }
+    lastkeyboard[row][col] = raw;
+}
+
+/**
+ * @brief 扫描 3x5 键盘并发送 NoteOn/NoteOff
+ * @note  每个按键连续 DEBOUNCE_TICKS 次采样一致才翻转，滤除机械抖动。
+ */
 #define DEBOUNCE_TICKS 2
-void Play_ScanKeys(VS1053_HandleTypeDef *hvs, MIDI_Parameters* param, BtnState keyboard[3][5]){
-	int i,j;
-	int16_t note;
-	static uint8_t deb_cnt[3][5];
-	for (i = 0; i < 3; i++)
-	{
-		for (j = 0; j < 5; j++)
-		{
-			BtnState raw = keyboard[i][j];
-			if (raw != lastkeyboard[i][j])
-			{
-				if (deb_cnt[i][j] < DEBOUNCE_TICKS) deb_cnt[i][j]++;
-			}
-			else
-			{
-				deb_cnt[i][j] = 0;
-			}
 
-			if (deb_cnt[i][j] >= DEBOUNCE_TICKS)
-			{
-				if (raw == Pressed && lastkeyboard[i][j] != Pressed)
-				{
-					note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);   //计算音符值
-					if (note >= 0)
-					{
-						VS1053_MIDI_NoteOn(hvs, 0 , (uint8_t)note, param->Expression);   /* 触键力度跟随力度滑块 */
-						MIDI_LastNote = (uint8_t)note;                          //给 OLED 显示用
-						Link_NoteKeyActivity();                                 //「弹奏中」保持 2 秒
-					}
-					/* 上行给网页：游戏按"第几格"判定，不依赖音域是否合法，所以无条件发 */
-					Link_SendKeyNote((uint8_t)((i * 5) + j), 100, 1);
-				}
-				else if (raw == Unpressed && lastkeyboard[i][j] == Pressed)
-				{
-					note = MIDI_NoteByIndex((uint8_t)((i * 5) + j), param);
-					if (note >= 0)
-					{
-						VS1053_MIDI_NoteOff(hvs, 0, (uint8_t)note, 0);
-						if (MIDI_LastNote == (uint8_t)note)                  //松开的就是最后按的，清掉
-						{
-							MIDI_LastNote = 0xFF;
-						}
-					}
-					Link_SendKeyNote((uint8_t)((i * 5) + j), 0, 0);
-				}
-				lastkeyboard[i][j] = raw; deb_cnt[i][j] = 0;
-			}
-		}
-	}
+void Play_ScanKeys(VS1053_HandleTypeDef *hvs,
+                   MIDI_Parameters *param,
+                   BtnState keys[3][5])
+{
+    static uint8_t deb_cnt[3][5];
+    uint8_t i, j;
+
+    (void)hvs;
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 5; j++) {
+            BtnState raw = keys[i][j];
+            uint8_t idx = (uint8_t)(i * 5 + j);
+
+            if (raw != lastkeyboard[i][j]) {
+                if (deb_cnt[i][j] < DEBOUNCE_TICKS) {
+                    deb_cnt[i][j]++;
+                }
+            } else {
+                deb_cnt[i][j] = 0;
+            }
+
+            if (deb_cnt[i][j] >= DEBOUNCE_TICKS) {
+                MIDI_HandleKeyChange(idx, raw, param);
+                deb_cnt[i][j] = 0;
+            }
+        }
+    }
 }
 
-//弹奏主任务(纯业务,不含屏幕绘制;参数页由 MODE 的 Loop 调 OLED_Param_Update 绘制)
-void MIDI_Play(){
-	Knob_Btn();                                                      //检测两个编码器按钮是否按下并进行处理
+/**
+ * @brief 弹奏主任务：旋钮处理 + 键盘扫描 + 发声
+ * @note  屏幕绘制由 MODE.c 的 Mode_Play_Loop 分批完成。
+ */
+void MIDI_Play(void)
+{
+    Knob_Btn();
+    Knob_Loop(&knob1);
+    Knob_Loop(&knob2);
 
-	Knob_Loop(&knob1);                                               //检测编码器是否有旋转并进行处理
-	Knob_Loop(&knob2);
-
-	keyboard3_5_Scan(keyboard);                                      //键盘扫描
-	Play_ScanKeys(&hvs1053, MIDI_Param, keyboard);                   //MIDI弹奏
+    keyboard3_5_Scan(keyboard);
+    Play_ScanKeys(&hvs1053, MIDI_Param, keyboard);
 }

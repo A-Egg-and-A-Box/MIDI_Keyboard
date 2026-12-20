@@ -24,10 +24,10 @@
  *   1. 二进制而不是 JSON —— F103 只有 20KB RAM，解析 JSON 要额外的库和缓冲区。
  *      JSON 全部交给 ESP32 去做。
  *   2. 带帧头 + 长度 + CRC —— 串口是裸线，插拔、上电、ESP32 复位都会吐垃圾。
- *   3. 载荷上限压到 16 字节 —— 目前最长的报文是 9 字节的参数快照。
+ *   3. 载荷上限压到 255 字节 —— 参数快照仅 10 字节，大载荷只用于 MP3 码流分块。
  *
- * 传输速率：115200 8N1。3 字节的 NoteOn 只占 0.26ms，
- *          一秒钟弹 10 个音也才 3% 带宽，完全够用。
+ * 传输速率：921600 8N1（MP3 码流共用同一条链路）。
+ *          3 字节的 NoteOn 只占约 0.04ms，弹奏与曲库播放都有充足余量。
  *
  * --- 这一版跟前一版的差别（录制功能删了，曲库交给 ESP32） ---
  *   删掉：0x06 TRANSPORT（录放控制）、0x08 KEY_EVENT（模拟按 K1~K5）
@@ -57,7 +57,7 @@
 #define LINK_T_PARAM_RPT     0x04   /* STM32 上报全部参数快照，9 字节                    */
 #define LINK_T_STATE         0x05   /* STM32 上报状态：MODE（恒为 0x21）                 */
 #define LINK_T_KEY_NOTE      0x07   /* 网页按"键盘第几格"发声：IDX(0~14), VEL, ON        */
-#define LINK_T_UI_STATE      0x09   /* 上报当前界面：SCREEN, PAGE, CURSOR, FLAGS        */
+#define LINK_T_UI_STATE      0x09   /* 上报当前界面：SCREEN, PAGE, CURSOR, FLAGS, APP, LEVEL, LAST_NOTE */
 #define LINK_T_PLAYER        0x0A   /* ESP32→STM32：STATE(0停/1播/2暂), PROGRESS(0~100) */
 #define LINK_T_HELLO         0x0B   /* 握手：上位机发，STM32 回 ACK                       */
 #define LINK_T_DIAG          0x0C   /* 诊断上报：OLED_ONLINE, 保留                       */
@@ -143,7 +143,7 @@ void Link_SendState(void);
 /* 上报诊断信息（OLED 是否在线等） */
 void Link_SendDiag(void);
 
-/* 上报当前界面：SCREEN, PAGE, CURSOR, FLAGS */
+/* 上报当前界面：SCREEN, PAGE, CURSOR, FLAGS, APP, LEVEL, LAST_NOTE（共 7 字节） */
 void Link_SendUiState(void);
 
 /* 板载键按下/抬起时上行给网页：IDX(0~14), VEL, ON(1/0)。

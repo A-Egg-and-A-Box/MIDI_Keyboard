@@ -1,8 +1,6 @@
-#ifndef NET_EXT_H
-#define NET_EXT_H
-
-/* ============================================================================
- *  net_ext.h —— 本地 MP3 播放扩展（纯热点内网，不连路由器、不拉外网）
+/**
+ * @file    net_ext.h
+ * @brief   ESP32 本地 MP3 推流与字节额度流控（纯热点内网，不访问外网）
  *
  *  MP3 推流：ESP32 ──UART 921600──► STM32 ring(4KB) ──► VS1053 SDI
  *
@@ -14,12 +12,14 @@
  *      额度留了余量，ring 不会被灌满，也就没有 NAK / 丢块 / 停播。
  *      AUDIO_ACK 帧只进这里的回调，不会被转发到网页的 WebSocket。
  *    老 STM32（没有能力位）自动退化成按码率开环节拍 + 收 NAK(1 字节 0) 退回重发。
- * ========================================================================== */
+ */
+
+#ifndef NET_EXT_H
+#define NET_EXT_H
 
 #include <FFat.h>
 
 #define NE_MP3_DIR    "/mp3"
-#define NE_WEB_PATH   "/web/index.html"
 #define NE_CHUNK      240          /* 一个 AUDIO 帧装多少字节码流 */
 
 /* 容量：512KB 是给 FAT 留的余量，不允许上传把盘塞满；

@@ -1,3 +1,8 @@
+/**
+ * @file    keyboard.h
+ * @brief   3x5 矩阵键盘驱动接口
+ */
+
 #ifndef INC_KEYBOARD_H_
 #define INC_KEYBOARD_H_
 
@@ -6,16 +11,16 @@
 #define KEY_ROWS 3
 #define KEY_COLS 5
 
-//按键状态
-typedef enum{
-	Unpressed,
+/* 按键状态 */
+typedef enum {
+    Unpressed = 0,
     Pressed
-}BtnState;
+} BtnState;
 
-//扫描读取整个键盘的按键状态
+/**
+ * @brief 扫描 3x5 键盘并刷新状态数组
+ * @param keyboard 3 行 x 5 列状态数组（行优先）
+ */
 void keyboard3_5_Scan(BtnState keyboard[KEY_ROWS][KEY_COLS]);
-
-//仅获取K1-K5的按键状态 (keyboard[0][0]为K1)
-uint8_t keyboard3_5_State(BtnState keyboard[3][5]);
 
 #endif /* INC_KEYBOARD_H_ */

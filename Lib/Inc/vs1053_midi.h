@@ -1,3 +1,8 @@
+/**
+ * @file    vs1053_midi.h
+ * @brief   VS1053 实时 MIDI 补丁、GI 合成器参数与 MP3 码流缓冲接口
+ */
+
 #ifndef INC_VS1053_MIDI_H_
 #define INC_VS1053_MIDI_H_
 
