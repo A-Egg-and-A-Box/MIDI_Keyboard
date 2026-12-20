@@ -701,6 +701,7 @@ details li{margin:5px 0}
       <div class="seg" id="gmSpeed"><button data-d="slow" class="on">慢</button><button data-d="mid">中</button><button data-d="fast">快</button></div>
       <div style="flex:1"></div>
       <button class="btn ghost" id="bGmDemo">听示范</button>
+      <button class="btn ghost" id="bGmSkip" hidden>跳过示范</button>
       <button class="btn ghost" id="bGmPause" disabled>暂停</button>
       <button class="btn primary" id="bGm">开始</button>
     </div>
@@ -709,7 +710,7 @@ details li{margin:5px 0}
       <div id="mSub">选一首歌，点「听示范」试听，再点「开始」跟着亮起的键弹</div>
     </div>
     <div class="melody-strip" id="mStrip"></div>
-    <div class="hint">每首歌按原曲的拍子写：长音会拖长、短音会更快，示范和跟弹都按节奏走（音符格子的宽窄 = 拍数）。选曲会自动把板子切到这首歌需要的乐器、大调、八度；切歌不会自动播放，点「听示范」才试听、点「开始」才跟弹。「听示范」播放中可随时点「暂停 / 继续」。开始后 OLED 第 1 行显示「游戏中」。</div>
+    <div class="hint">每首歌按原曲的拍子写：长音会拖长、短音会更快，示范和跟弹都按节奏走（音符格子的宽窄 = 拍数）。选曲会自动把板子切到这首歌需要的乐器、大调、八度；切歌不会自动播放，点「听示范」才试听、点「开始」才跟弹。「听示范」播放中可随时点「暂停 / 继续」；点「开始」后的示范会多出「跳过示范」，点一下直接进入跟弹。开始后 OLED 第 1 行显示「游戏中」。</div>
   </div>
 
 </div>
@@ -1406,7 +1407,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220g';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220h';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1439,7 +1440,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220g';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220h';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2270,11 +2271,17 @@ function gmListenSetBtn(disabled, text){
   const b=document.getElementById('bGmPause');
   if(b){ b.disabled=!!disabled; b.textContent=text||'暂停'; }
 }
+/* 「跳过示范」只在游戏已开始（GM.run）且正在播 demo 时显示；仅试听时没有可跳过的跟弹流程 */
+function gmSkipSet(show){
+  const b=document.getElementById('bGmSkip');
+  if(b){ b.hidden=!show; b.disabled=!show; }
+}
 function gmListenCancel(){
   GML.active=false; GML.paused=false; GML.timeline=[]; GML.total=0; GML.elapsed=0; GML.cur=-1;
   clearTimeout(GML.timer); GML.timer=0;
   clearTimeout(GML.offTimer); GML.offTimer=0;
   gmListenSetBtn(true,'暂停');
+  gmSkipSet(false);
   gmNoteOff(); gmHint(-1);
 }
 function gmBuildTimeline(){
@@ -2307,8 +2314,9 @@ function gmListenStart(mode){
   const s=GM_SONGS[GM.song];
   document.getElementById('bGmDemo').textContent='重听';
   gmListenSetBtn(false,'暂停');
+  gmSkipSet(mode==='demo' && GM.run);
   document.getElementById('mSub').textContent=(mode==='demo'
-    ? '听示范…（《'+s.n+'》，'+s.bpm+' BPM，共 '+s.seq.length+' 个音）'
+    ? '听示范…（《'+s.n+'》，'+s.bpm+' BPM，共 '+s.seq.length+' 个音，可点「跳过示范」直接开始）'
     : '听示范…（仅试听，没开始游戏，可点「暂停」）');
   gmDraw();
   gmListenTick();
@@ -2366,6 +2374,7 @@ function gmListenFinish(){
   clearTimeout(GML.timer); GML.timer=0; clearTimeout(GML.offTimer); GML.offTimer=0;
   gmNoteOff(); gmHint(-1);
   gmListenSetBtn(true,'暂停');
+  gmSkipSet(false);
   if(mode==='demo' && GM.run){
     GM.phase='play'; GM.idx=0; GM.locked=false;
     gmDraw();
@@ -2380,6 +2389,12 @@ function gmListenFinish(){
   }
   appSync();
 }
+/* 游戏开始后的示范阶段：点「跳过示范」立即结束当前示范（暂停中也行），直接进入跟弹 */
+function gmSkipDemo(){
+  if(!GM.run || !GML.active || GML.mode!=='demo') return;
+  gmListenFinish();
+  log('sy','跳过示范，直接开始跟弹');
+}
 function gmListenPause(){
   if(!GML.active) return;
   const btn=document.getElementById('bGmPause');
@@ -2393,7 +2408,9 @@ function gmListenPause(){
     const box=document.getElementById('mStrip');
     if(box){ for(let c=0;c<box.children.length;c++) box.children[c].classList.remove('cur'); }
     if(btn) btn.textContent='继续';
-    document.getElementById('mSub').textContent='已暂停 · 点「继续」接着听';
+    document.getElementById('mSub').textContent=(GML.mode==='demo'
+      ? '已暂停 · 点「继续」接着听，或点「跳过示范」直接开始'
+      : '已暂停 · 点「继续」接着听');
   }else{
     GML.paused=false; GML.cur=-1;
     GML.t0=performance.now();
@@ -2770,6 +2787,7 @@ bindSeg('gmSpeed',function(d){ GM.speed=d; });
 document.getElementById('bGm').addEventListener('click',gmStart);
 document.getElementById('bGmDemo').addEventListener('click',gmPreview);
 document.getElementById('bGmPause').addEventListener('click',gmListenPause);
+  document.getElementById('bGmSkip').addEventListener('click',gmSkipDemo);
 gmRenderSongs();
 gmDraw();
 gmApplyCfg(true);
@@ -2838,7 +2856,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220g';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220h';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
