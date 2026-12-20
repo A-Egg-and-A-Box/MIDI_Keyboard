@@ -458,13 +458,17 @@ details li{margin:5px 0}
 .mnote.ok{background:#E9F6E4;color:#2F7D43;border-color:#2F7D43}
 .mnote.bad{background:#FBDDDD;color:#D93A3A;border-color:#D93A3A}
 .key.hintkey{background:var(--frog-soft);box-shadow:0 4px 0 var(--ink),0 0 0 3px var(--frog-deep);animation:hitpop .9s ease infinite}
-/* 线上页（无板子 /api 资源）用的轻量开机动画：奶蛙蹦跶 + 跳音符 + 标题 */
+/* 线上页（github.io）没有板子的 /api 接口，但 Pages 会发布整个 ESP32/web 目录：
+   直接读 boot/sheet_*.webp + boot/audio.opus，播放与板子一致的「捧腹大笑 + 笑声」开机动画。
+   只有 boot 资源也加载失败时，才退回静态缩略图蹦跶的兜底动画。 */
 .bootfx-lite{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
   background:radial-gradient(circle at 50% 42%,#FFF4C4 0%,#FFE066 38%,#FFD23D 100%);overflow:hidden}
-.bootfx-lite .bl-frog{width:min(62vw,240px);height:auto;filter:drop-shadow(0 10px 0 rgba(44,35,26,.18));animation:blHop 0.75s cubic-bezier(.3,1.6,.5,1) infinite}
+.bootfx-lite .bl-frog{width:min(52vw,210px);height:auto;aspect-ratio:300/480;display:block;filter:drop-shadow(0 10px 0 rgba(44,35,26,.18))}
+.bootfx-lite .bl-frog.bl-hop{animation:blHop 0.75s cubic-bezier(.3,1.6,.5,1) infinite}
 @keyframes blHop{0%,100%{transform:translateY(0) scale(1,1)}35%{transform:translateY(-26px) scale(.96,1.05)}70%{transform:translateY(0) scale(1.06,.94)}}
 .bootfx-lite .bl-title{font-size:25px;font-weight:900;letter-spacing:2px;color:#2C231A}
 .bootfx-lite .bl-sub{font-size:12.5px;font-weight:700;color:#6B5A3A;letter-spacing:1px}
+.bootfx-lite .bl-hint{font-size:11.5px;font-weight:700;color:#8A744A;letter-spacing:1px;min-height:16px}
 .bootfx-lite .bl-note{position:absolute;font-size:26px;font-weight:900;color:#2C231A;opacity:0;animation:blNote 1.8s linear infinite}
 .bootfx-lite .bl-note:nth-child(1){left:14%;top:22%;animation-delay:0s}
 .bootfx-lite .bl-note:nth-child(2){right:16%;top:30%;animation-delay:.45s}
@@ -472,7 +476,8 @@ details li{margin:5px 0}
 .bootfx-lite .bl-note:nth-child(4){right:20%;bottom:24%;animation-delay:1.35s}
 @keyframes blNote{0%{opacity:0;transform:translateY(24px) rotate(-12deg) scale(.8)}25%{opacity:.9}75%{opacity:.8}100%{opacity:0;transform:translateY(-60px) rotate(10deg) scale(1.1)}}
 .bootfx-lite .bl-bar{width:120px;height:10px;border:2px solid #2C231A;border-radius:999px;background:#FFFCF2;overflow:hidden;box-shadow:0 3px 0 #2C231A}
-.bootfx-lite .bl-bar i{display:block;height:100%;width:0;background:#FFD23D;animation:blBar 2.4s ease forwards}
+.bootfx-lite .bl-bar i{display:block;height:100%;width:0;background:#FFD23D}
+.bootfx-lite.hop .bl-bar i{animation:blBar 2.4s ease forwards}
 @keyframes blBar{to{width:100%}}
 /* 旋律跟弹：本曲设定卡片、节拍点 */
 .gmcfg{margin:2px 0 10px;padding:8px 10px;border-radius:12px;border:1.5px dashed var(--ink);background:var(--frog-soft);font-size:12px;font-weight:700;color:var(--ink);line-height:1.55}
@@ -798,6 +803,11 @@ details li{margin:5px 0}
   var ctx=cv.getContext('2d');
   var FW=300,FH=480,COLS=5,ROWS=4,PER=COLS*ROWS,TOTAL=60,FPS=12,NS=3;
   var sheets=[],gone=false,el=0,last=0,cur=-1,au=null,rafOn=false;
+  /* 线上页（github.io）没有板子的 /api 接口，但 Pages 会发布整个 ESP32/web 目录：
+     线上页直接读 boot/sheet_*.webp + boot/audio.opus，播放和板子一样的捧腹大笑 + 笑声；
+     只有连 boot/ 资源也加载失败时，才退回静态缩略图蹦跶的兜底动画。 */
+  var LITE=(location.protocol==='https:')||!/^(192\.168\.|10\.|127\.|localhost$)/.test(location.hostname||'');
+  var useLite=LITE, drawCtx=ctx, liteBox=null, liteBar=null, liteHint=null;
 
   function dismiss(){
     if(gone) return; gone=true;
@@ -806,31 +816,66 @@ details li{margin:5px 0}
     setTimeout(function(){ fx.style.display='none'; sheets=[]; },430);
   }
 
-  /* 线上页（github.io）上没有板子的 /api/bootimg、/api/bootaudio：以前首帧 404
-     就只剩一张静态奶蛙。这里给线上页一段内嵌的轻量开机动画（纯 CSS/JS，不依赖板子资源）。 */
-  function runLite(){
-    if(gone || fx.querySelector('.bootfx-lite')) return;
-    var th=document.getElementById('bootThumb');
-    var box=document.createElement('div'); box.className='bootfx-lite';
-    box.innerHTML='<span class="bl-note">♪</span><span class="bl-note">♫</span><span class="bl-note">♪</span><span class="bl-note">♬</span>'+
-      '<img class="bl-frog" src="'+(th?th.src:'')+'" alt="奶蛙">'+
-      '<div class="bl-title">奶蛙 MIDI 键盘</div><div class="bl-sub">线上蓝牙版 · 正在准备键盘…</div>'+
-      '<div class="bl-bar"><i></i></div>';
-    fx.appendChild(box);
-    try{ fx.removeChild(cv); }catch(e){}
+  function hopFallback(){
+    if(gone || !liteBox || liteBox.classList.contains('hop')) return;
+    liteBox.classList.add('hop');
+    if(au){ try{ au.pause(); }catch(e){} au=null; }
+    drawCtx=null; liteBar=null; liteHint=null;
+    var c=liteBox.querySelector('canvas');
+    if(c){
+      var th=document.getElementById('bootThumb');
+      var img=document.createElement('img');
+      img.className='bl-frog bl-hop'; img.alt='奶蛙'; img.src=th?th.src:'';
+      c.parentNode.replaceChild(img,c);
+    }
     setTimeout(dismiss,2500);
   }
-  var LITE = (location.protocol==='https:') || !/^(192\.168\.|10\.|127\.|localhost$)/.test(location.hostname||'');
-  if(LITE){ runLite(); return; }
 
-  function draw(f){
-    var s=(f/PER)|0, im=sheets[s]; if(!im||!im.ok) return;
-    var k=f-s*PER;
-    ctx.clearRect(0,0,FW,FH);
-    ctx.drawImage(im.el,(k%COLS)*FW,((k/COLS)|0)*FH,FW,FH,0,0,FW,FH);
+  function runLite(){
+    if(gone || liteBox) return;
+    sheets=[]; cur=-1; rafOn=false;
+    if(au){ try{ au.pause(); }catch(e){} au=null; }
+    useLite=true;
+    var box=document.createElement('div'); box.className='bootfx-lite';
+    box.innerHTML='<span class="bl-note">♪</span><span class="bl-note">♫</span><span class="bl-note">♪</span><span class="bl-note">♬</span>'+
+      '<canvas class="bl-frog" width="300" height="480"></canvas>'+
+      '<div class="bl-title">奶蛙 MIDI 键盘</div><div class="bl-sub">线上蓝牙版 · 正在准备键盘…</div>'+
+      '<div class="bl-bar"><i></i></div><div class="bl-hint">点按任意处关闭</div>';
+    fx.appendChild(box); liteBox=box;
+    try{ fx.removeChild(cv); }catch(e){}
+    var lcv=box.querySelector('canvas');
+    drawCtx=lcv?lcv.getContext('2d'):null;
+    liteBar=box.querySelector('.bl-bar i');
+    liteHint=box.querySelector('.bl-hint');
+    try{
+      au=new Audio('boot/audio.opus');
+      au.preload='auto';
+      au.addEventListener('ended',function(){ setTimeout(dismiss,200); });
+      au.addEventListener('playing',function(){ if(liteHint) liteHint.textContent='点按任意处关闭'; });
+      au.addEventListener('canplay',function(){ if(sheets[0]&&sheets[0].ok){ startAnim(); tryPlay(); } });
+      au.addEventListener('error',function(){ if(!rafOn) setTimeout(startAnim,600); });
+    }catch(e){}
+    load(0);
+    setTimeout(dismiss,12000);   /* 兜底：网络慢/资源失败也不卡住页面 */
   }
 
-  function tryPlay(){ if(!au) return; var p=au.play(); if(p&&p.catch)p.catch(function(){}); }
+  function drawOn(c,list,f){
+    if(!c) return;
+    var s=(f/PER)|0, im=list[s]; if(!im||!im.ok) return;
+    var k=f-s*PER;
+    c.clearRect(0,0,FW,FH);
+    c.drawImage(im.el,(k%COLS)*FW,((k/COLS)|0)*FH,FW,FH,0,0,FW,FH);
+  }
+  function draw(f){ drawOn(drawCtx,sheets,f); }
+
+  function tryPlay(){
+    if(!au) return;
+    var p=au.play();
+    if(p&&p.catch)p.catch(function(){
+      /* 浏览器拦截自动播放：提示用户点一下放行声音 */
+      if(liteHint) liteHint.textContent='点一下开启声音 · 再点关闭';
+    });
+  }
 
   function startAnim(){
     if(rafOn) return; rafOn=true;
@@ -852,6 +897,7 @@ details li{margin:5px 0}
       f=Math.floor(el*FPS/1000);
     }
     if(f>=TOTAL){ dismiss(); return; }
+    if(liteBar) liteBar.style.width=Math.min(100,f/TOTAL*100)+'%';
     if(sheets[(f/PER)|0]&&sheets[(f/PER)|0].ok){
       if(f!==cur){ cur=f; draw(f); }
     }
@@ -869,26 +915,33 @@ details li{margin:5px 0}
         var th=document.getElementById('bootThumb');
         if(th) th.classList.add('hidden');
         draw(0); cur=0;
-        cv.classList.add('in');
+        if(!liteBox) cv.classList.add('in');
         if(au && au.readyState>=3){ startAnim(); tryPlay(); }
         else setTimeout(startAnim,800);   /* 音频拉不下来也别卡在首帧 */
       }
       load(i+1);
     };
-    im.onerror=function(){ if(!gone){ runLite(); } };
-    im.src='/api/bootimg?i='+i;
+    im.onerror=function(){
+      if(gone) return;
+      if(useLite){ hopFallback(); }
+      else if(i===0){ runLite(); }
+    };
+    im.src=useLite?('boot/sheet_'+i+'.webp'):('/api/bootimg?i='+i);
   }
 
-  /* 音频页面一进来就并行预取，不和首帧图片排队；首帧图到了且音频能播就一起开播 */
-  try{
-    au=new Audio('/api/bootaudio');
-    au.preload='auto';
-    au.addEventListener('ended',dismiss);
-    au.addEventListener('canplay',function(){ if(sheets[0]&&sheets[0].ok){ startAnim(); tryPlay(); } });
-    au.addEventListener('error',function(){ setTimeout(startAnim,800); });
-  }catch(e){}
-
-  load(0);
+  if(LITE){
+    runLite();
+  } else {
+    /* 音频页面一进来就并行预取，不和首帧图片排队；首帧图到了且音频能播就一起开播 */
+    try{
+      au=new Audio('/api/bootaudio');
+      au.preload='auto';
+      au.addEventListener('ended',dismiss);
+      au.addEventListener('canplay',function(){ if(sheets[0]&&sheets[0].ok){ startAnim(); tryPlay(); } });
+      au.addEventListener('error',function(){ setTimeout(startAnim,800); });
+    }catch(e){}
+    load(0);
+  }
 
   fx.addEventListener('pointerdown',function(){
     /* 音频被自动播放策略拦下时，第一次点按当作放行手势重试出声；已在播就关闭动画 */
@@ -1346,7 +1399,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220d';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220e';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1379,7 +1432,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220d';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220e';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2778,7 +2831,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220d';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220e';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
