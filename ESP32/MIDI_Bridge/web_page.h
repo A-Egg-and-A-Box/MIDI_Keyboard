@@ -1361,7 +1361,7 @@ async function bleAttach(dev){
   lastRxTs=Date.now();
   setDot('dWs',true); setDot('dStm',null);
   bleLamp(true);                               /* 绿灯：蓝牙已连上 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220c';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='BLE · v1220d';
   log('tx','蓝牙已连接 → '+(dev.name||dev.id));
   bleRun(); sendHello();
 }
@@ -1394,7 +1394,7 @@ function bleScheduleRetry(){
 
 function bleLost(){
   Net.ready=false; setDot('dWs',false); setDot('dStm',null);
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220c';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent='未连接 · v1220d';
   if(!bleWant){ log('sy','蓝牙已断开'); return; }
   bleLamp(false);                              /* 红灯：断开了，正在自动重连 */
   log('er','蓝牙断开（息屏、切后台、离板子太远都会断），正在自动重连…');
@@ -2108,11 +2108,20 @@ const GM_SONGS=[
         [11,0.5],[12,0.5],[11,0.5],[10,0.5],[9,1],[7,1],
         /* 真奇怪：2 5̣ 1 —，5 下面有低音点，要弹低八度的 G3（第 4 格） */
         [8,1],[4,1],[7,2],[8,1],[4,1],[7,2]]},
-  {n:'生日快乐', inst:0, maj:5, oct:5, bpm:96,
-   seq:[[4,0.75],[4,0.25],[5,1],[4,1],[7,1],[6,2],
-        [4,0.75],[4,0.25],[5,1],[4,1],[8,1],[7,2],
-        [4,0.75],[4,0.25],[11,1],[9,1],[7,1],[6,1],[5,2],
-        [3,0.75],[3,0.25],[2,1],[0,1],[1,1],[0,2]]},
+  /* 按 1=E、4/4 简谱（卓依婷《生日快乐》主歌一段）重写：
+     低音点在 5/6/7 下面 → 低5=B3、低6=C#4、低7=D#4，1=E4、2=F#4、3=G#4、4=A4、5=B4。
+     用 E 大调、八度 4（E3~E5，15 键）刚好覆盖低5~5；结尾「前途光明」落在 1 上不再突然掉八度。
+     音级映射：低5=4 低6=5 低7=6 1=7 2=8 3=9 4=10 5=11。 */
+  {n:'生日快乐', inst:0, maj:4, oct:4, bpm:96,
+   seq:[[4,0.5],[4,0.5],
+        [5,1],[4,2],[7,1],
+        [6,3],[4,0.5],[4,0.5],
+        [5,1],[4,2],[8,1],
+        [7,3],[4,0.5],[4,0.5],
+        [11,1],[9,2],[7,0.5],[7,0.5],
+        [6,1],[5,2],[10,0.5],[10,0.5],
+        [9,1],[7,2],[8,1],
+        [7,4]]},
   {n:'欢乐颂', inst:48, maj:0, oct:5, bpm:120,
    seq:[[2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[2,1.5],[1,0.5],[1,2],
         [2,1],[2,1],[3,1],[4,1],[4,1],[3,1],[2,1],[1,1],[0,1],[0,1],[1,1],[2,1],[1,1.5],[0,0.5],[0,2]]},
@@ -2784,7 +2793,7 @@ const ON_LOCAL = (location.protocol!=='https:') && /^(192\.168\.|10\.|127\.|loca
 if(ON_LOCAL){ setDot('dWifi',true); connect(); loadSongs(); loadMp3(); }
 else{
   setDot('dWifi',null);                      /* 线上页面本来就不走 WiFi，灯留着熄灭就行，别报红吓人 */
-  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220c';
+  const chip=document.getElementById('netChip'); if(chip) chip.textContent=(bleSupported()?'未连接':'仅热点')+' · v1220d';
   log('sy','线上页面：点右上角「蓝牙」连接板子');
   if(!bleSupported()){ bleLamp(false); log('er','当前浏览器没有 Web Bluetooth：点「蓝牙」会弹出替代方案（热点页或换 Chrome/Edge）'); }
   /* 曲库 / 上传走的是板子自己的 HTTP 接口，线上页读不到：直接把“读取中…”换成说明 */
